@@ -1,6 +1,6 @@
 # DEVELOPMENT_BLUEPRINT.md — 2D 魔物獵人無限刷寶原型 (Web Canvas)
 
-> 本文件與程式碼同步（M1～M9 已完成）。數值以 `src/core/player.ts`、`src/core/monster.ts`、`src/data/` 為準，修改時請兩邊一起更新。
+> 本文件與程式碼同步（M1～M9 已完成，M10 開發中）。數值以 `src/core/player.ts`、`src/core/monster.ts`、`src/data/` 為準，修改時請兩邊一起更新。
 
 ## 1. 專案願景與核心循環
 打造一款純網頁（Vite + TypeScript + HTML5 Canvas）的 **2D 俯視角魔物獵人動作刷寶遊戲**，16-bit 像素風。
@@ -348,6 +348,54 @@ const dropBonusMultiplier = 1 + (rank - 1) * 0.25; // 高階素材掉落量增�
 
 ---
 
+### 5.2 CrazyGames 平台與廣告（M10）
+
+目標：把同一份網頁版上架到 CrazyGames，靠平台 SDK 的廣告分潤賺錢；GitHub Pages 版行為完全不變。規則依 CrazyGames 官方文件（docs.crazygames.com 的 requirements / SDK 頁，2026-12 查閱）。
+
+**平台判斷與啟動**（`src/platform/crazy.ts`）
+- 只有在 `location.hostname` 以 `crazygames.com` 結尾（遊戲檔案放在 `*.game-files.crazygames.com`）或網址帶 `?cg=1`（本機測試，SDK 為 `local` 模式、播示範廣告）時，才動態載入 `https://sdk.crazygames.com/crazygames-sdk-v3.js` 並 `await SDK.init()`。其他網域完全不載入 SDK（SDK 在其他網域 init 會卡 7 秒）。
+- SDK 載入失敗或 init 超過 5 秒 → 當作沒有平台，遊戲照常（不得卡住）。
+- 平台模式下等 init 完成後才讀存檔、建立遊戲；期間顯示「載入中」，呼叫 `loadingStart / loadingStop`。
+
+**遊戲事件**
+| 時機 | SDK 呼叫 |
+| --- | --- |
+| 開始討伐 / 進入訓練場、暫停後繼續 | `game.gameplayStart()` |
+| 暫停、討伐結束（勝 / 敗 / 撤退）、離開訓練場 | `game.gameplayStop()` |
+| 營地、鍛造台、結算、設定畫面 | 不呼叫（不是遊玩中） |
+| 第一次解鎖新魔物 | `game.happytime()`（只有這個時機，避免濫用） |
+
+**激勵廣告「素材 ×2」**（玩家主動按，對應文件的「把關卡結束獎勵加倍」）
+- 只出現在**勝利**結算畫面，放在「回營地 / 鍛造台」旁、**同尺寸同樣式**，標示 ▶ 影片圖示：「▶ 看廣告：素材 ×2」；不看就直接按其他按鈕，沒有延遲或隱藏。
+- 頻率：距離上次「提供」激勵廣告未滿 5 分鐘時不顯示按鈕（不是每場都有）。
+- `adStarted`：靜音、擋住結算畫面操作；`adFinished`：把本場掉落再發一次（存檔），結算清單每項改成 ×2 並閃金色、橫幅「素材加倍！」；`adError`：不給獎勵，按鈕移除，顯示「廣告目前無法播放，請稍後再試」。
+- 偵測到廣告攔截（`ad.hasAdblock()`）或錯誤碼 `adsDisabled`（Basic Launch 期間）→ 不顯示按鈕；廣告攔截時在結算畫面角落以小字說明（不跳視窗）。不得留下按了沒反應的按鈕。
+- 戰鬥中不出現任何廣告按鈕。
+
+**插頁廣告（midgame）**
+- 時機：討伐結束（勝 / 敗 / 撤退）、結算畫面出現**之前**，且這次結算**不提供**激勵廣告時才請求（文件規定兩關之間二選一）。訓練場離開不播。
+- 不掛在任何導航按鈕上（回營地、鍛造台、設定）。
+- 請求期間遊戲已停止、擋住畫面；`adFinished` 或 `adError`（含 `adCooldown`、`unfilled`）都直接顯示結算。頻率由平台限制（約 3 分鐘一次），遊戲端不另外計時。
+
+**音訊**：`adStarted` 才靜音（`audio.setAdMute(true)`），結束或錯誤時恢復。平台設定 `game.settings.muteAudio = true` 時強制靜音，遊戲內的靜音開關不能把聲音打開；監聽 `addSettingsChangeListener` 即時套用。
+
+**存檔**：平台模式用 `SDK.data`（介面同 localStorage，登入玩家跨裝置同步，上限 1MB；本遊戲存檔約 1KB）。若丟出 `dataModuleDisabled` 則退回 localStorage。第一次在平台上啟動且 `SDK.data` 沒有存檔、localStorage 有 → 複製過去。音量與語言設定仍存在 localStorage。
+
+**平台模式的介面調整**
+- 隱藏自製全螢幕按鈕（平台規定不得有，由平台提供）。
+- 不做直拿強制轉橫（上架時設定橫向，由平台提示旋轉）；手機按鈕依 SDK `user.systemInfo.device.type`（`mobile` / `tablet` 顯示）判斷，不用觸控偵測（很多筆電有觸控螢幕）。
+- 新增暫停鍵 `P`（全螢幕時按 `Esc` 會先退出全螢幕）；Esc 照舊可用。
+- `body` 加 `user-select: none`（避免手機長按出現放大鏡 / 選單）。
+
+**英文版（平台必要條件）**（`src/i18n/`）
+- 支援 `zh-TW` 與 `en`。所有介面文字、魔物 / 武器 / 防具 / 素材 / 技能名稱與說明、橫幅、HUD 提示都走 `t()`。
+- 語言決定順序：設定畫面手動選擇（存 localStorage）→ 平台 SDK `systemInfo.locale` → `navigator.language`；`zh` 開頭用中文，其他一律英文。
+- 設定畫面加「語言 中文 / English」切換，切換後立即重繪所有畫面。
+
+**打包上傳**：`npm run build` 後把 `dist/` 內所有檔案（`index.html` 在最上層）壓成 zip 上傳。全部使用相對路徑（`vite.config.ts` 已設 `base: './'`）；初始下載需 < 20MB 才能上手機首頁（目前約 0.4MB）。
+
+**上架資料（需你準備或決定）**：遊戲英文名稱（不能用「Monster Hunter」等他人商標）、封面圖、預告影片、說明與操作說明；上架時勾選「Progress Save」（開啟 Data 模組）與橫向。
+
 ## 6. 分階段實作里程碑與驗收標準 (Acceptance Criteria)
 
 > **開發規範**：請嚴格按照 Milestone 依序實作，每完成一階段確認驗收標準通過後再進入下一階段。
@@ -457,6 +505,24 @@ const dropBonusMultiplier = 1 + (rank - 1) * 0.25; // 高階素材掉落量增�
   - [x] M1～M8 自動化驗收全部重新通過；打包後 JS 增加 < 20KB（M8 為 97.9KB）。
 - **驗收結果**（Playwright + Chrome，讀取音訊事件記錄與 AnalyserNode）：點擊前 AudioContext 未建立、點擊後為 running 並開始營地音樂（96 BPM，2 秒內峰值 RMS 0.078）；手機模擬觸碰一下同樣解鎖；Rank 5 戰鬥音樂 152 BPM（公式 140 + 3×(Rank−1)，上限 180）；4 次預警的「填滿提示音」與紅條填滿時間差 5～14ms，且與出招音效在同一遊戲步驟（差 < 1ms），4 次皆在 RECOVER 開始時有喘氣聲；暫停時音樂匯流排 0.50 → 0.15（30%），繼續後恢復；3 段蓄力命中音效與頓幀時間差 0ms（頓幀 90ms），命中瞬間輸出 RMS 0.25，壓縮器限制峰值；音量與靜音重新整理後保留，靜音時輸出 0；JS 打包 112.8KB（+14.9KB）。M1～M8 自動化驗收全部重新通過。
 - **限制**：自動化測試只能驗證「何時發聲、音量多大」，無法判斷好不好聽，需要實際戴耳機聽過再調整；iPhone 實機（靜音鍵、App 內建瀏覽器）需用實機確認。
+
+### Milestone 10：CrazyGames 上架（SDK、廣告、英文版）🚧
+- **任務**：
+  - 新增 `src/platform/crazy.ts`（SDK 載入、事件、廣告、存檔、設定）與 `src/i18n/`（中英文字表）。
+  - 掛上遊戲事件、勝利結算的激勵廣告「素材 ×2」、結束時的插頁廣告、廣告與平台靜音。
+  - 存檔改走平台 Data 模組（失敗退回 localStorage）；平台模式隱藏全螢幕鍵、改用 SDK 判斷手機、新增 `P` 暫停。
+  - 全部文字中英雙語，設定畫面可切換語言。
+- **驗收標準**：
+  - [ ] 一般網域（GitHub Pages / 本機不帶 `?cg=1`）不發出任何 SDK 請求，行為與 M9 相同；M1～M9 自動化驗收全部重新通過。
+  - [ ] SDK 載入失敗或 init 逾時 → 5 秒內照常進入營地。
+  - [ ] 平台模式：`init` 完成後才開始遊戲；開始 / 繼續討伐呼叫 `gameplayStart`，暫停 / 結束呼叫 `gameplayStop`，在營地與選單中不會處於 gameplay 狀態。
+  - [ ] 勝利結算（距上次提供 ≥ 5 分鐘）出現「▶ 看廣告：素材 ×2」，與其他按鈕同尺寸；看完後背包增加量剛好等於本場掉落的 2 倍、有明確提示；`adError` / `adsDisabled` / 廣告攔截時不給獎勵、不留下無效按鈕；戰鬥中不出現廣告按鈕。
+  - [ ] 不提供激勵廣告的結束時刻會先請求插頁廣告，結算畫面在 `adFinished` / `adError`（含 `adCooldown`）後才出現；兩者不會在同一次結算同時發生；訓練場不播。
+  - [ ] 廣告播放期間（`adStarted` 到結束）遊戲輸出音量為 0，結束後恢復；平台 `muteAudio` 開啟時遊戲內無法取消靜音。
+  - [ ] 平台模式存檔寫入 `SDK.data`，重新整理後保留；`dataModuleDisabled` 時退回 localStorage；舊 localStorage 存檔會搬過去。
+  - [ ] 英文模式下營地 / 鍛造台 / 結算 / HUD / 暫停 / 設定都沒有中文字，在 800×450、907×510、1280×720、1920×1080 與手機 844×390 都沒有文字溢出；中文模式與 M9 相同。
+  - [ ] 平台模式看不到全螢幕按鈕；`P` 可暫停 / 繼續。
+- **限制**：自動化測試用假的 SDK（攔截 SDK 網址）模擬各種廣告結果；真實廣告只有通過 CrazyGames 審核、進入 Full Launch 後才會播放，Basic Launch 期間沒有廣告也沒有分潤。英文翻譯由我撰寫，建議找英文母語玩家看過。
 
 ---
 
