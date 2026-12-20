@@ -119,15 +119,31 @@ class Game {
     requestAnimationFrame((t) => this.frame(t));
   }
 
-  /** 觸控裝置直拿：顯示轉向提示，戰鬥中自動暫停 */
+  /** 觸控裝置直拿時改為強制橫向顯示（重新排版） */
   private checkOrientation() {
-    const portrait = this.touch?.enabled && window.innerHeight > window.innerWidth;
-    document.body.classList.toggle('portrait-touch', !!portrait);
-    if (portrait && this.phase === 'HUNT' && this.hunt && !this.hunt.ending && !this.paused) this.setPaused(true);
+    this.fit();
   }
 
+  /** 是否把整個畫面轉 90° 顯示（觸控裝置直拿時） */
+  rotated = false;
+
   private fit() {
-    const s = Math.min(window.innerWidth / VIEW_W, window.innerHeight / VIEW_H);
+    const iw = window.innerWidth, ih = window.innerHeight;
+    // 手機直拿：不依賴手機自動旋轉，直接把遊戲轉成橫向顯示，玩家把手機橫拿即可
+    this.rotated = !!this.touch?.enabled && ih > iw;
+    const W = this.rotated ? ih : iw;
+    const H = this.rotated ? iw : ih;
+    const app = document.getElementById('app')!;
+    app.style.width = `${W}px`;
+    app.style.height = `${H}px`;
+    app.style.transform = this.rotated ? `translateX(${iw}px) rotate(90deg)` : '';
+    document.body.classList.toggle('force-landscape', this.rotated);
+    const root = document.documentElement;
+    root.style.setProperty('--vw', `${W / 100}px`);
+    root.style.setProperty('--vh', `${H / 100}px`);
+    root.classList.toggle('short', H <= 520);
+    root.classList.toggle('narrow', W <= 760 && H > 520);
+    const s = Math.min(W / VIEW_W, H / VIEW_H);
     const wrap = document.getElementById('wrap')!;
     wrap.style.transform = `scale(${s}) translate(-50%, -50%)`;
   }

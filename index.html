@@ -14,11 +14,12 @@
       --text: #f2e6c8; --muted: #a8998a; --lava: #ef6a14; --lava2: #ffa22a; --gold: #ffd23f; --hp: #d8463f; --sta: #e6b63d; --ok: #7fe0a0;
       --font: "Fusion Pixel 12px Proportional TC", "Microsoft JhengHei", monospace;
       /* 介面基準：1280×720 時 --p = 1px；依視窗等比縮放（上下限避免過小/過大） */
-      --u: clamp(13px, min(1.875vw, 3.334vh), 36px);
+      --vw: 1vw; --vh: 1vh; /* 由 JS 設定為「遊戲方向」的視窗寬高（強制橫向時對調） */
+      --u: clamp(13px, min(calc(1.875 * var(--vw)), calc(3.334 * var(--vh))), 36px);
       --p: calc(var(--u) / 24);
     }
     /* 矮螢幕（手機橫向）：字放大一點，排版改緊湊 */
-    @media (max-height: 520px) { :root { --u: clamp(14px, 4.2vh, 22px); } }
+    html.short { --u: clamp(14px, calc(4.2 * var(--vh)), 22px); }
     * { box-sizing: border-box; }
     html, body { margin: 0; height: 100%; background: #0c080f; color: var(--text); font-family: var(--font); font-size: calc(24 * var(--p)); line-height: 1.25; overflow: hidden; -webkit-font-smoothing: none;
       touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
@@ -188,39 +189,37 @@
     .tbtn { padding: 0 !important; line-height: 1.1; position: absolute; pointer-events: auto; touch-action: none; display: grid; place-items: center; border-radius: 50%; border: 4px solid var(--ink);
       background: rgba(76,63,82,.78); color: var(--text); font-family: var(--font); text-shadow: 2px 2px 0 var(--ink); box-shadow: inset -4px -4px 0 rgba(47,37,55,.9), inset 4px 4px 0 rgba(122,108,128,.9); }
     .tbtn.on { background: rgba(194,65,12,.9); box-shadow: inset 4px 4px 0 #7a1e10; }
-    #t-attack { width: min(26vh, 150px); height: min(26vh, 150px); right: max(4vh, env(safe-area-inset-right)); bottom: 6vh; font-size: min(5vh, 26px); background: rgba(194,65,12,.75); box-shadow: inset -4px -4px 0 #7a1e10, inset 4px 4px 0 var(--lava2); }
-    #t-dodge { width: min(18vh, 104px); height: min(18vh, 104px); right: calc(max(4vh, env(safe-area-inset-right)) + min(27vh, 156px)); bottom: 4vh; font-size: min(4vh, 22px); }
-    #t-potion { width: min(16vh, 84px); height: min(16vh, 84px); right: calc(max(4vh, env(safe-area-inset-right)) + min(6vh, 36px)); bottom: calc(6vh + min(28vh, 162px)); font-size: min(3.4vh, 18px); }
+    #t-attack { width: min(calc(26 * var(--vh)), 150px); height: min(calc(26 * var(--vh)), 150px); right: max(calc(4 * var(--vh)), env(safe-area-inset-right)); bottom: calc(6 * var(--vh)); font-size: min(calc(5 * var(--vh)), 26px); background: rgba(194,65,12,.75); box-shadow: inset -4px -4px 0 #7a1e10, inset 4px 4px 0 var(--lava2); }
+    #t-dodge { width: min(calc(18 * var(--vh)), 104px); height: min(calc(18 * var(--vh)), 104px); right: calc(max(calc(4 * var(--vh)), env(safe-area-inset-right)) + min(calc(27 * var(--vh)), 156px)); bottom: calc(4 * var(--vh)); font-size: min(calc(4 * var(--vh)), 22px); }
+    #t-potion { width: min(calc(16 * var(--vh)), 84px); height: min(calc(16 * var(--vh)), 84px); right: calc(max(calc(4 * var(--vh)), env(safe-area-inset-right)) + min(calc(6 * var(--vh)), 36px)); bottom: calc(calc(6 * var(--vh)) + min(calc(28 * var(--vh)), 162px)); font-size: min(calc(3.4 * var(--vh)), 18px); }
     #t-potion small { display: block; font-size: .8em; color: var(--ok); line-height: 1; }
     #t-pause { width: 48px; height: 48px; border-radius: 0; right: max(12px, env(safe-area-inset-right)); top: calc(96 * var(--p) + 8px); font-size: 20px; }
-    #rotate { position: fixed; inset: 0; z-index: 20; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: #0c080f; color: var(--lava2); font-size: 22px; text-align: center; padding: 24px; }
-    #rotate .phone { width: 46px; height: 80px; border: 6px solid var(--text); border-radius: 8px; animation: rot 1.6s steps(4) infinite; }
-    @keyframes rot { 0%, 30% { transform: rotate(0); } 60%, 100% { transform: rotate(-90deg); } }
-    @media (orientation: portrait) and (pointer: coarse) { #rotate { display: flex; } }
-    body.portrait-touch #rotate { display: flex; }
+    /* 遊戲根容器：手機直拿時整個轉 90° 顯示成橫向（不依賴手機自動旋轉） */
+    #app { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; overflow: hidden; }
+    body.force-landscape #app { transform-origin: 0 0; }
 
     /* ── 窄 / 矮螢幕排版 ── */
-    @media (max-height: 520px) {
-      #camp .panel { width: 100%; gap: calc(14 * var(--p)); padding: calc(14 * var(--p)) calc(18 * var(--p)); }
-      #camp h1 { font-size: calc(36 * var(--p)); display: inline-block; margin-right: calc(12 * var(--p)); }
-      #camp .sub { display: none; }
-      #camp .panel > div:last-child { display: flex; flex-direction: column; }
-      #camp .actions { order: 1; margin-bottom: calc(8 * var(--p)); }
-      #camp .c-mats { order: 2; }
-      #camp .actions .primary { font-size: calc(30 * var(--p)); padding: calc(4 * var(--p)); }
-      #forge .panel { width: 100%; }
-      .card { margin-bottom: calc(8 * var(--p)); padding: calc(8 * var(--p)) calc(12 * var(--p)); }
-    }
-    @media (max-width: 760px) and (min-height: 521px) {
-      #camp .panel { grid-template-columns: 1fr; }
-      .weapons, .acards { grid-template-columns: 1fr; }
-      .forge-head { flex-direction: column; align-items: flex-start; }
-      .forge-head .inv { justify-content: flex-start; }
-    }
+    /* 矮螢幕（手機橫向）*/
+    html.short #camp .panel { width: 100%; gap: calc(14 * var(--p)); padding: calc(14 * var(--p)) calc(18 * var(--p)); }
+    html.short #camp h1 { font-size: calc(36 * var(--p)); display: inline-block; margin-right: calc(12 * var(--p)); }
+    html.short #camp .sub { display: none; }
+    html.short #camp .panel > div:last-child { display: flex; flex-direction: column; }
+    html.short #camp .actions { order: 1; margin-bottom: calc(8 * var(--p)); }
+    html.short #camp .c-mats { order: 2; }
+    html.short #camp .actions .primary { font-size: calc(30 * var(--p)); padding: calc(4 * var(--p)); }
+    html.short #forge .panel { width: 100%; }
+    html.short .card { margin-bottom: calc(8 * var(--p)); padding: calc(8 * var(--p)) calc(12 * var(--p)); }
+
+    /* 窄而高（直立平板 / 窄視窗）*/
+    html.narrow #camp .panel { grid-template-columns: 1fr; }
+    html.narrow .weapons, html.narrow .acards { grid-template-columns: 1fr; }
+    html.narrow .forge-head { flex-direction: column; align-items: flex-start; }
+    html.narrow .forge-head .inv { justify-content: flex-start; }
     .fs-btn { margin-top: calc(4 * var(--p)); }
   </style>
 </head>
 <body>
+  <div id="app">
   <div id="wrap">
     <canvas id="game" width="1280" height="720"></canvas>
   </div>
@@ -339,7 +338,7 @@
       <button class="tbtn" id="t-potion">藥水<small id="t-potion-n">5</small></button>
       <button class="tbtn" id="t-pause">II</button>
     </div>
-    <div id="rotate"><div class="phone"></div><div>請將手機轉為橫向</div><div style="color:var(--muted);font-size:16px">橫向遊玩體驗最佳</div></div>
+  </div>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

@@ -3,6 +3,12 @@ import type { Input } from './input';
 
 const STICK_R = 60; // 搖桿最大位移（px）
 
+/** 螢幕座標 → 遊戲畫面座標（直拿強制橫向時，畫面被轉了 90°） */
+export function toApp(x: number, y: number): { x: number; y: number } {
+  if (document.body.classList.contains('force-landscape')) return { x: y, y: window.innerWidth - x };
+  return { x, y };
+}
+
 export class TouchControls {
   /** 是否處於觸控模式（偵測到手指操作） */
   enabled = false;
@@ -29,8 +35,9 @@ export class TouchControls {
       e.preventDefault();
       this.stickId = e.pointerId;
       this.zone.setPointerCapture?.(e.pointerId);
-      this.ox = e.clientX;
-      this.oy = e.clientY;
+      const p = toApp(e.clientX, e.clientY);
+      this.ox = p.x;
+      this.oy = p.y;
       this.place(this.base, this.ox, this.oy);
       this.place(this.knob, this.ox, this.oy);
       this.base.classList.remove('hidden');
@@ -40,7 +47,8 @@ export class TouchControls {
     this.zone.addEventListener('pointermove', (e) => {
       if (e.pointerId !== this.stickId) return;
       e.preventDefault();
-      let dx = e.clientX - this.ox, dy = e.clientY - this.oy;
+      const p = toApp(e.clientX, e.clientY);
+      let dx = p.x - this.ox, dy = p.y - this.oy;
       const d = Math.hypot(dx, dy);
       if (d > STICK_R) { dx = (dx / d) * STICK_R; dy = (dy / d) * STICK_R; }
       this.place(this.knob, this.ox + dx, this.oy + dy);
