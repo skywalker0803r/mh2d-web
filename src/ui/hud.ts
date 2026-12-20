@@ -6,6 +6,7 @@ import { MATERIALS, MATERIAL_ORDER } from '../data/materials';
 import { WEAPONS, getWeapon } from '../data/weapons';
 import { MONSTERS, DEFAULT_MONSTER_ID, scaledMonsterStats } from '../data/monsters';
 import { forgeStatus } from '../systems/crafting';
+import { getSprites, iconURL } from '../art/sprites';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -25,9 +26,27 @@ export interface UiActions {
   quit(): void;
 }
 
-function matChip(id: string, n: number, extra = '') {
+const iconCache = new Map<string, string>();
+function icon(key: string, make: () => string) {
+  let v = iconCache.get(key);
+  if (!v) { v = make(); iconCache.set(key, v); }
+  return v;
+}
+function img(src: string, w: number) {
+  return `<img class="px" src="${src}" width="${w}" alt="">`;
+}
+export function matIcon(id: string, px = 3) {
+  const S = getSprites();
+  return img(icon(`mat-${id}-${px}`, () => iconURL(S.materials[id], px)), 14 * px);
+}
+function swordIcon(id: string, px = 2) {
+  const S = getSprites();
+  const cv = S.swords[id] ?? S.swords.iron_gs;
+  return img(icon(`sw-${id}-${px}`, () => iconURL(cv, px, Math.PI / 4)), Math.ceil(Math.hypot(cv.width, cv.height)) * px);
+}
+function matChip(id: string, n: number | string, extra = '') {
   const m = MATERIALS[id];
-  return `<div class="mat" ${extra}><span class="dot" style="background:${m.color}"></span><span class="nm">${m.name}</span><span class="n">${n}</span></div>`;
+  return `<div class="mat inset" ${extra}>${matIcon(id)}<span class="nm">${m.name}</span><span class="n outline-sm">${n}</span></div>`;
 }
 
 export class Hud {
@@ -35,6 +54,10 @@ export class Hud {
   private bannerTimer = 0;
 
   constructor(private act: UiActions) {
+    const S = getSprites();
+    $('hud-portrait').innerHTML = img(iconURL(S.hunter.down[0], 3), 48);
+    $('potion-icon').innerHTML = img(iconURL(S.potion, 3), 21);
+    $('monster-pic').innerHTML = img(iconURL(S.beast.idle, 2), 184);
     $('rank-dec').onclick = () => this.act.setRank(this.lastSave!.currentRank - 1);
     $('rank-inc').onclick = () => this.act.setRank(this.lastSave!.currentRank + 1);
     $('btn-hunt').onclick = () => this.act.startHunt();
@@ -92,13 +115,14 @@ export class Hud {
     const pc = plateChance ? Math.min(1, plateChance.chance + (save.currentRank >= 2 ? (plateChance.chancePerRank ?? 0) * (save.currentRank - 1) : 0)) : 0;
     $('monster-stats').innerHTML = `
       <dt>體力</dt><dd>${s.hp.toLocaleString()}</dd>
-      <dt>攻擊力</dt><dd>${s.damage}（你的體力 ${PLAYER_TUNING.maxHp}）</dd>
-      <dt>素材量加成</dt><dd>×${s.dropBonusMultiplier.toFixed(2)}</dd>
-      <dt>逆鱗掉落率</dt><dd>${Math.round(pc * 100)}%</dd>`;
+      <dt>攻擊</dt><dd>${s.damage} <span style="color:var(--muted)">/ 你 ${PLAYER_TUNING.maxHp} HP</span></dd>
+      <dt>素材量</dt><dd>×${s.dropBonusMultiplier.toFixed(2)}</dd>
+      <dt>逆鱗率</dt><dd>${Math.round(pc * 100)}%</dd>`;
 
     const w = getWeapon(save.equippedWeaponId);
-    $('camp-weapon').innerHTML = `<span style="display:inline-block;width:26px;height:6px;border-radius:3px;background:${w.color};vertical-align:middle;margin-right:8px"></span>${w.name}`;
-    $('camp-weapon-dmg').textContent = `蓄力 1/2/3 段：${w.chargeMultipliers.map((m) => Math.round(w.baseDamage * m)).join(' / ')}（破綻 ×1.35）`;
+    $('camp-weapon-icon').innerHTML = swordIcon(w.id, 2);
+    $('camp-weapon').textContent = w.name;
+    $('camp-weapon-dmg').textContent = `蓄力 1/2/3 段　${w.chargeMultipliers.map((m) => Math.round(w.baseDamage * m)).join(' / ')}`;
     $('camp-inv').innerHTML = MATERIAL_ORDER.map((id) => matChip(id, save.inventory[id] ?? 0)).join('');
   }
 
@@ -113,9 +137,9 @@ export class Hud {
         ? Object.entries(w.cost).map(([id, n]) => {
             const have = save.inventory[id] ?? 0;
             const lack = have < n && st !== 'OWNED';
-            return `<span class="${lack ? 'lack' : ''}">${MATERIALS[id].name} ${have}/${n}</span>`;
+            return `<span class="${lack ? 'lack' : ''}">${matIcon(id, 2)}${have}/${n}</span>`;
           }).join('')
-        : '<span>初始裝備</span>';
+        : '<span style="color:var(--muted)">初始裝備</span>';
       let btn = '';
       let status = '';
       if (st === 'OWNED') {
@@ -133,9 +157,10 @@ export class Hud {
         btn = '<button disabled>素材不足</button>';
         status = '繼續討伐收集素材';
       }
-      return `<div class="wcard ${equipped ? 'equipped' : ''}">
-        <div class="top"><span class="wn"><span class="swatch" style="background:${w.color}"></span>${w.name}</span><span class="tier">Tier ${w.tier}</span></div>
-        <div class="dmg">基礎傷害 <b>${w.baseDamage}</b>　3 段蓄力 <b>${Math.round(w.baseDamage * w.chargeMultipliers[2])}</b>　射程 ${w.swingRange}px</div>
+      return `<div class="wcard inset ${equipped ? 'equipped' : ''}">
+        <div class="icon">${swordIcon(w.id, 2)}</div>
+        <div class="top"><span class="wn">${w.name}</span><span class="tier">T${w.tier}</span></div>
+        <div class="dmg">攻擊 <b>${w.baseDamage}</b>　3段 <b>${Math.round(w.baseDamage * w.chargeMultipliers[2])}</b></div>
         <div class="cost">${costHtml}</div>
         <div class="status">${status}</div>
         ${btn}
@@ -147,10 +172,11 @@ export class Hud {
   }
 
   // ── 狩獵 HUD ──
-  setupHunt(target: HitTarget, rank: number | null, weaponName: string) {
+  setupHunt(target: HitTarget, rank: number | null, weaponName: string, weaponId: string) {
     $('boss-name').textContent = target.name;
     $('boss-rank').textContent = rank ? `Rank ${rank}` : '訓練';
     $('weapon-name').textContent = weaponName;
+    $('weapon-icon').innerHTML = swordIcon(weaponId, 1);
     $('boss').classList.toggle('hidden', rank === null);
     $('dummy-stats').classList.toggle('hidden', rank !== null);
   }
@@ -164,7 +190,7 @@ export class Hud {
     $('potion-count').textContent = String(player.potions);
     $('boss-fill').style.width = `${(target.hp / target.maxHp) * 100}%`;
     if (dummyInfo) {
-      $('dummy-stats').innerHTML = `上一擊 <b style="color:#fff">${dummyInfo.last}</b><br>累計傷害 <b style="color:#fff">${dummyInfo.total}</b><br><span style="font-size:12px">Esc 返回營地</span>`;
+      $('dummy-stats').innerHTML = `上一擊 <span style="color:var(--gold)">${dummyInfo.last}</span><br>累計 ${dummyInfo.total}<br><span style="color:var(--muted)">Esc 返回營地</span>`;
     }
   }
 
@@ -193,7 +219,7 @@ export class Hud {
     const ids = MATERIAL_ORDER.filter((id) => r.drops[id]);
     $('result-drops').innerHTML = r.victory
       ? ids.length
-        ? ids.map((id, i) => matChip(id, r.drops[id], `style="animation-delay:${0.15 + i * 0.15}s"`).replace('class="n">', 'class="n">+')).join('')
+        ? ids.map((id, i) => matChip(id, `+${r.drops[id]}`, `style="animation-delay:${0.15 + i * 0.15}s"`)).join('')
         : '<div class="sub">這次沒有掉落素材…</div>'
       : '<div class="sub">本次無報酬（也無懲罰）</div>';
     const u = $('result-unlock');

@@ -1,5 +1,6 @@
 // Hitstop、ScreenShake、粒子效果、浮動傷害字、刀光殘影
 import type { Vec2 } from '../types';
+import { pixelText } from '../art/draw';
 
 export const VIEW_W = 1280;
 export const VIEW_H = 720;
@@ -168,46 +169,12 @@ export class Engine {
     this.rings = this.rings.filter((r) => r.life > 0);
   }
 
-  drawArena(ctx: CanvasRenderingContext2D) {
-    ctx.fillStyle = '#1e222a';
-    ctx.fillRect(-40, -40, VIEW_W + 80, VIEW_H + 80);
-    // 網格
-    ctx.strokeStyle = 'rgba(255,255,255,0.035)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let x = 0; x <= VIEW_W; x += 40) { ctx.moveTo(x, 0); ctx.lineTo(x, VIEW_H); }
-    for (let y = 0; y <= VIEW_H; y += 40) { ctx.moveTo(0, y); ctx.lineTo(VIEW_W, y); }
-    ctx.stroke();
-    // 地面
-    ctx.fillStyle = '#262b35';
-    ctx.beginPath();
-    ctx.arc(ARENA.cx, ARENA.cy, ARENA.r, 0, Math.PI * 2);
-    ctx.fill();
-    // 同心圓參考線（每 80px）
-    ctx.strokeStyle = 'rgba(255,255,255,0.06)';
-    for (let r = 80; r < ARENA.r; r += 80) {
-      ctx.beginPath();
-      ctx.arc(ARENA.cx, ARENA.cy, r, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-    ctx.beginPath();
-    ctx.moveTo(ARENA.cx - ARENA.r, ARENA.cy); ctx.lineTo(ARENA.cx + ARENA.r, ARENA.cy);
-    ctx.moveTo(ARENA.cx, ARENA.cy - ARENA.r); ctx.lineTo(ARENA.cx, ARENA.cy + ARENA.r);
-    ctx.stroke();
-    // 外牆
-    ctx.strokeStyle = '#4a5262';
-    ctx.lineWidth = 8;
-    ctx.beginPath();
-    ctx.arc(ARENA.cx, ARENA.cy, ARENA.r + 4, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-
   drawBelow(ctx: CanvasRenderingContext2D) {
     for (const r of this.rings) {
       const k = 1 - r.life / r.maxLife;
-      ctx.globalAlpha = (1 - k) * 0.8;
+      ctx.globalAlpha = k < 0.6 ? 1 : (1 - k) / 0.4;
       ctx.strokeStyle = r.color;
-      ctx.lineWidth = 4;
+      ctx.lineWidth = 6 * (1 - k) + 2;
       ctx.beginPath();
       ctx.arc(r.x, r.y, r.r0 + (r.r1 - r.r0) * k, 0, Math.PI * 2);
       ctx.stroke();
@@ -215,43 +182,69 @@ export class Engine {
     ctx.globalAlpha = 1;
   }
 
+  /** 岩漿飄出的火星（世界座標，鬥技場外） */
+  ember() {
+    let x = 0, y = 0;
+    for (let i = 0; i < 6; i++) {
+      x = Math.random() * VIEW_W;
+      y = Math.random() * VIEW_H;
+      if (Math.hypot(x - ARENA.cx, y - ARENA.cy) > ARENA.r + 30) break;
+    }
+    const life = 1.2 + Math.random() * 1.6;
+    this.particles.push({
+      x, y, vx: (Math.random() - 0.5) * 20, vy: -30 - Math.random() * 50, life, maxLife: life,
+      size: Math.random() < 0.3 ? 4 : 2, color: Math.random() < 0.5 ? '#ffa22a' : '#ef6a14', drag: 0.2,
+    });
+  }
+
+  /** 刀光與粒子：畫在像素緩衝（世界座標） */
   drawAbove(ctx: CanvasRenderingContext2D) {
-    // 刀光：漸層弧形殘影
     for (const s of this.slashes) {
       const k = s.life / s.maxLife;
-      const inner = s.range * 0.35;
-      const g = ctx.createRadialGradient(s.x, s.y, inner, s.x, s.y, s.range);
-      g.addColorStop(0, 'rgba(255,255,255,0)');
-      g.addColorStop(0.7, hexA(s.color, 0.35 * k));
-      g.addColorStop(0.93, hexA(s.color, 0.95 * k));
-      g.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = g;
+      const grow = 1 - k; // 0 → 1
+      const a0 = s.angle - s.arc / 2, a1 = s.angle + s.arc / 2;
+      const sweepEnd = a0 + (a1 - a0) * Math.min(1, 0.55 + grow * 2);
+      const R = s.range;
+      // 外層彩色弧帶
+      ctx.globalAlpha = Math.min(1, k * 1.8);
+      ctx.strokeStyle = s.color;
+      ctx.lineCap = 'butt';
+      ctx.lineWidth = 10 + s.level * 4;
       ctx.beginPath();
-      // 揮擊方向掃過：隨時間展開
-      const sweep = 1 - k * 0.15;
-      ctx.arc(s.x, s.y, s.range, s.angle - (s.arc / 2) * sweep, s.angle + (s.arc / 2) * sweep);
-      ctx.arc(s.x, s.y, inner, s.angle + (s.arc / 2) * sweep, s.angle - (s.arc / 2) * sweep, true);
-      ctx.closePath();
-      ctx.fill();
-    }
-    for (const p of this.particles) {
-      ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
-      ctx.fillStyle = p.color;
-      ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+      ctx.arc(s.x, s.y, R - 10, a0, sweepEnd);
+      ctx.stroke();
+      // 內側白芯
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 4 + s.level * 2;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, R - 8, a0 + (sweepEnd - a0) * 0.25, sweepEnd);
+      ctx.stroke();
+      // 殘影
+      ctx.globalAlpha = k * 0.5;
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, R - 30, a0 + 0.2, sweepEnd - 0.1);
+      ctx.stroke();
     }
     ctx.globalAlpha = 1;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
+    for (const p of this.particles) {
+      const k = Math.max(0, p.life / p.maxLife);
+      ctx.globalAlpha = k > 0.35 ? 1 : k / 0.35;
+      ctx.fillStyle = p.color;
+      const sz = Math.max(2, Math.round(p.size / 2) * 2);
+      ctx.fillRect(Math.round(p.x / 2) * 2, Math.round(p.y / 2) * 2, sz, sz);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /** 浮動傷害字與標籤：畫在全解析度層（像素字型） */
+  drawTexts(ctx: CanvasRenderingContext2D) {
     for (const t of this.texts) {
       const k = t.life / t.maxLife;
-      const pop = t.big ? 1 + Math.max(0, (k - 0.8) * 2.5) : 1;
-      ctx.globalAlpha = Math.min(1, k * 1.6);
-      ctx.font = t.big ? `900 ${Math.round(28 * pop)}px system-ui, sans-serif` : '600 18px system-ui, sans-serif';
-      ctx.lineWidth = t.big ? 5 : 3;
-      ctx.strokeStyle = 'rgba(0,0,0,0.75)';
-      ctx.strokeText(t.text, t.x, t.y);
-      ctx.fillStyle = t.color;
-      ctx.fillText(t.text, t.x, t.y);
+      const pop = t.big && k > 0.82 ? 1.5 : 1;
+      ctx.globalAlpha = Math.min(1, k * 2.2);
+      pixelText(ctx, t.text, t.x, t.y, Math.round((t.big ? 36 : 24) * pop / 12) * 12, t.color);
     }
     ctx.globalAlpha = 1;
   }

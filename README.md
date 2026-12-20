@@ -1,6 +1,6 @@
 # mh2d-web
 
-2D 俯視角魔物獵人「無限刷寶」原型（Vite + TypeScript + HTML5 Canvas，零遊戲引擎依賴）。
+2D 俯視角魔物獵人「無限刷寶」原型（Vite + TypeScript + HTML5 Canvas，零遊戲引擎依賴），16-bit 像素風。
 規格見 [`DEVELOPMENT_BLUEPRINT.md`](./DEVELOPMENT_BLUEPRINT.md)。
 
 ## 執行
@@ -44,6 +44,7 @@ src/
 ├── main.ts            主迴圈（fixed step 1/120s、dt 上限 0.1s）、遊戲流程
 ├── types.ts           共用型別
 ├── data/              素材 / 武器 / 魔物資料與 Rank 成長公式
+├── art/               像素美術：pixel（點陣工具）、sprites（角色/魔物/圖示）、arena（場景）、draw（繪製輔助）
 ├── core/              engine（頓幀、震動、粒子、傷害字）、input、player、monster（含木樁）
 ├── systems/           crafting（鍛造/裝備）、save（localStorage 讀寫、存檔修復）
 └── ui/hud.ts          HUD 與營地 / 鍛造台 / 結算 / 暫停面板
@@ -57,12 +58,18 @@ src/
 | M2 | 魔物狀態機、直線衝撞 / 圓形震地紅框預警、破綻窗口、血條與藥水、勝負結算 | ✅ 完成 |
 | M3 | 素材掉落、鍛造台、武器升級樹、localStorage 存檔 | ✅ 完成 |
 | M4 | Rank 選擇器、無限升階公式、受擊閃白、火花粒子 | ✅ 完成 |
+| M5 | 像素美術：角色 / 魔物 / 火山鬥技場 / 特效 / UI 全面翻新 | ✅ 完成 |
 
 所有驗收標準皆已用 Chrome 自動化測試確認（翻滾在紅條填滿瞬間按下可 13/13 迴避、傷害只在 ATTACK 階段發生、Rank 1~5 數值與公式一致）。
 
 ### 已知待調整
 
 - 魔物攻擊力隨 Rank 指數成長，但玩家體力固定 100、武器只到 Tier 4，約 Rank 10 起魔物接近一擊必殺；之後可考慮防具或武器附帶體力加成。
+
+## 美術
+
+所有圖像都由程式在載入時產生，沒有外部圖檔：世界畫在 640×360 的像素緩衝再放大 2 倍，文字用 [Fusion Pixel](https://github.com/TakWolf/fusion-pixel-font)（SIL OFL 1.1）。
+開發時可開 `http://localhost:5173/sprites.html` 與 `arena.html` 預覽全部素材。
 
 ## 數值摘要
 

@@ -1,5 +1,9 @@
 // 主迴圈 (requestAnimationFrame + fixed step / clamped dt) 與遊戲流程
+import '@fontsource/fusion-pixel-12px-proportional-tc';
 import type { GamePhase, SaveData, HuntResult, HitTarget } from './types';
+import { buildArena, BUF_W, BUF_H, BG_MARGIN, LAVA_FRAMES } from './art/arena';
+import { getSprites } from './art/sprites';
+import { PX } from './art/draw';
 import { Engine, VIEW_W, VIEW_H, ARENA } from './core/engine';
 import { Input } from './core/input';
 import { Player } from './core/player';
@@ -33,13 +37,23 @@ class Game {
   hunt: Hunt | null = null;
   paused = false;
   private ctx: CanvasRenderingContext2D;
+  /** 像素緩衝（640×360），世界畫在這裡再放大 */
+  private buf: HTMLCanvasElement;
+  private bctx: CanvasRenderingContext2D;
+  private bgFrames: HTMLCanvasElement[];
+  private emberAcc = 0;
   private acc = 0;
   private last = performance.now();
   private clock = 0;
-  private campDummy = new TrainingDummy(ARENA.cx, ARENA.cy - 40);
 
   constructor(private canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d')!;
+    this.buf = document.createElement('canvas');
+    this.buf.width = BUF_W;
+    this.buf.height = BUF_H;
+    this.bctx = this.buf.getContext('2d')!;
+    getSprites();
+    this.bgFrames = buildArena({ cx: ARENA.cx / PX, cy: ARENA.cy / PX, r: ARENA.r / PX });
     this.input = new Input(canvas);
     this.hud = new Hud({
       setRank: (r) => this.setRank(r),
@@ -141,7 +155,7 @@ class Game {
     this.input.enabled = true;
     this.hud.hideAllScreens();
     this.hud.show('hud', true);
-    this.hud.setupHunt(target, rank, getWeapon(this.save.equippedWeaponId).name);
+    this.hud.setupHunt(target, rank, getWeapon(this.save.equippedWeaponId).name, this.save.equippedWeaponId);
     this.canvas.focus();
   }
 
@@ -239,6 +253,8 @@ class Game {
       }
     }
 
+    this.emberAcc += dt;
+    while (this.emberAcc > 0.06) { this.emberAcc -= 0.06; this.engine.ember(); }
     this.engine.update(dt);
     this.input.endStep();
 
@@ -288,7 +304,10 @@ class Game {
         this.hud.updateHunt(h.player, (h.monster ?? h.dummy)!, h.dummy ? { total: h.dummy.totalDamage, last: h.dummy.lastHit } : undefined);
       }
     } else if (this.phase !== 'HUNT') {
-      this.campDummy.update(realDt);
+      // 營地背景也有火星飄動
+      this.emberAcc += realDt;
+      while (this.emberAcc > 0.06) { this.emberAcc -= 0.06; this.engine.ember(); }
+      this.engine.update(realDt);
     }
     this.render();
     requestAnimationFrame((t) => this.frame(t));
@@ -296,24 +315,36 @@ class Game {
 
   private render() {
     const ctx = this.ctx;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, VIEW_W, VIEW_H);
-    ctx.setTransform(1, 0, 0, 1, this.engine.shakeX, this.engine.shakeY);
-    this.engine.drawArena(ctx);
+    const b = this.bctx;
+    const sx = Math.round(this.engine.shakeX / PX);
+    const sy = Math.round(this.engine.shakeY / PX);
+    // 1) 像素緩衝：背景（調色盤循環岩漿）
+    b.setTransform(1, 0, 0, 1, 0, 0);
+    b.imageSmoothingEnabled = false;
+    const frame = this.bgFrames[Math.floor(this.clock * 6) % LAVA_FRAMES];
+    b.drawImage(frame, -BG_MARGIN + sx, -BG_MARGIN + sy);
+    // 2) 世界座標（縮半）
+    b.setTransform(1 / PX, 0, 0, 1 / PX, sx, sy);
     const h = this.hunt;
-    if (!h) {
-      this.campDummy.draw(ctx, this.clock);
-      return;
+    if (h) {
+      this.engine.drawBelow(b);
+      h.monster?.drawTelegraph(b);
+      h.player.drawGround(b, this.clock);
+      const drawables: { y: number; draw: () => void }[] = [];
+      if (h.monster) drawables.push({ y: h.monster.pos.y, draw: () => h.monster!.draw(b, this.clock) });
+      if (h.dummy) drawables.push({ y: h.dummy.pos.y, draw: () => h.dummy!.draw(b, this.clock) });
+      drawables.push({ y: h.player.pos.y, draw: () => h.player.draw(b, this.clock) });
+      drawables.sort((p, q) => p.y - q.y).forEach((d) => d.draw());
     }
-    this.engine.drawBelow(ctx);
-    h.monster?.drawTelegraph(ctx);
-    // 依 y 排序繪製
-    const drawables: { y: number; draw: () => void }[] = [];
-    if (h.monster) drawables.push({ y: h.monster.pos.y, draw: () => h.monster!.draw(ctx, this.clock) });
-    if (h.dummy) drawables.push({ y: h.dummy.pos.y, draw: () => h.dummy!.draw(ctx, this.clock) });
-    drawables.push({ y: h.player.pos.y, draw: () => h.player.draw(ctx, this.clock) });
-    drawables.sort((a, b) => a.y - b.y).forEach((d) => d.draw());
-    this.engine.drawAbove(ctx);
+    this.engine.drawAbove(b);
+    // 3) 最近鄰放大到主畫布
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(this.buf, 0, 0, VIEW_W, VIEW_H);
+    // 4) 全解析度文字層
+    ctx.setTransform(1, 0, 0, 1, sx * PX, sy * PX);
+    if (h) h.monster?.drawOverlay(ctx, this.clock);
+    this.engine.drawTexts(ctx);
   }
 }
 

@@ -1,6 +1,8 @@
 // 魔物 AI 狀態機、紅框預警、判定框；以及訓練用木樁
 import type { MonsterDef, MonsterState, Vec2, HitTarget } from '../types';
-import { Engine, ARENA, clampToArena, hexA } from './engine';
+import { Engine, ARENA, clampToArena } from './engine';
+import { getSprites } from '../art/sprites';
+import { blit, ditherPattern, pixelText, PX } from '../art/draw';
 import type { Player } from './player';
 import { scaledMonsterStats } from '../data/monsters';
 
@@ -196,160 +198,132 @@ export class Monster implements HitTarget {
     }
   }
 
-  draw(ctx: CanvasRenderingContext2D, time: number) {
-    const { x, y } = this.pos;
-    const r = this.radius;
-    const dead = this.hp <= 0;
-    const bob = this.state === 'RECOVER' ? Math.sin(time * 6) * 2.5 : 0;
-
-    ctx.fillStyle = 'rgba(0,0,0,0.4)';
-    ctx.beginPath();
-    ctx.ellipse(x, y + r * 0.75, r * 1.05, r * 0.45, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.save();
-    ctx.translate(x, y + bob);
-    ctx.rotate(this.facing);
-    const white = this.flash > 0;
-    // 尾巴
-    ctx.fillStyle = white ? '#fff' : dead ? '#4a3a33' : '#8a3b1f';
-    ctx.beginPath();
-    ctx.moveTo(-r * 0.6, -r * 0.3); ctx.lineTo(-r * 1.8, 0); ctx.lineTo(-r * 0.6, r * 0.3);
-    ctx.fill();
-    // 身體
-    ctx.fillStyle = white ? '#fff' : dead ? '#5b4a42' : this.state === 'TELEGRAPH' ? '#d2552a' : '#b8471f';
-    ctx.beginPath();
-    ctx.ellipse(0, 0, r, r * 0.85, 0, 0, Math.PI * 2);
-    ctx.fill();
-    // 背部岩甲
-    ctx.fillStyle = white ? '#fff' : '#3a2a26';
-    for (let i = -1; i <= 1; i++) {
-      ctx.beginPath();
-      ctx.moveTo(-r * 0.2 + i * r * 0.35, -r * 0.15);
-      ctx.lineTo(-r * 0.05 + i * r * 0.35, 0);
-      ctx.lineTo(-r * 0.2 + i * r * 0.35, r * 0.15);
-      ctx.fill();
-    }
-    // 熔岩紋
-    if (!white && !dead) {
-      ctx.strokeStyle = '#ffb347';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(-r * 0.7, 0); ctx.lineTo(r * 0.3, 0);
-      ctx.stroke();
-    }
-    // 頭與角
-    ctx.fillStyle = white ? '#fff' : dead ? '#5b4a42' : '#c9542a';
-    ctx.beginPath();
-    ctx.arc(r * 0.85, 0, r * 0.45, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = white ? '#fff' : '#f0e4cf';
-    ctx.beginPath();
-    ctx.moveTo(r * 0.95, -r * 0.3); ctx.lineTo(r * 1.45, -r * 0.55); ctx.lineTo(r * 1.1, -r * 0.12);
-    ctx.moveTo(r * 0.95, r * 0.3); ctx.lineTo(r * 1.45, r * 0.55); ctx.lineTo(r * 1.1, r * 0.12);
-    ctx.fill();
-    // 眼
-    ctx.fillStyle = dead ? '#222' : this.state === 'RECOVER' ? '#ffe9a8' : '#ffef5a';
-    ctx.beginPath();
-    ctx.arc(r * 1.05, -r * 0.18, 4, 0, Math.PI * 2);
-    ctx.arc(r * 1.05, r * 0.18, 4, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    // 破綻：金色外框 + 喘氣標記
-    if (this.state === 'RECOVER' && !dead) {
-      const k = 1 - this.stateTime / MONSTER_TUNING.recoverDur;
-      ctx.strokeStyle = `rgba(255,210,63,${0.5 + 0.3 * Math.sin(time * 10)})`;
-      ctx.lineWidth = 4;
-      ctx.setLineDash([10, 8]);
-      ctx.beginPath();
-      ctx.arc(x, y + bob, r + 10, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      // 喘氣雲朵
-      for (let i = 0; i < 3; i++) {
-        const t = (time * 1.3 + i / 3) % 1;
-        ctx.globalAlpha = (1 - t) * 0.8;
-        ctx.fillStyle = '#e6edf5';
-        ctx.beginPath();
-        ctx.arc(x - 18 + i * 18, y - r - 18 - t * 24, 5 + t * 5, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.globalAlpha = 1;
-      ctx.font = '800 16px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#ffd23f';
-      ctx.strokeStyle = 'rgba(0,0,0,0.7)';
-      ctx.lineWidth = 3;
-      ctx.strokeText('破綻！', x, y - r - 54);
-      ctx.fillText('破綻！', x, y - r - 54);
-      // 剩餘時間條
-      ctx.fillStyle = 'rgba(0,0,0,0.5)';
-      ctx.fillRect(x - 30, y - r - 44, 60, 5);
-      ctx.fillStyle = '#ffd23f';
-      ctx.fillRect(x - 30, y - r - 44, 60 * k, 5);
+  private animClock = 0;
+  private get pose(): string {
+    if (this.hp <= 0) return 'dead';
+    switch (this.state) {
+      case 'CHASE': return Math.floor(this.animClock * 7) % 2 ? 'walk1' : 'walk2';
+      case 'TELEGRAPH': return 'tele';
+      case 'ATTACK': return this.attack === 'slam' ? 'slam' : 'attack';
+      case 'RECOVER': return 'tired';
+      default: return Math.floor(this.animClock * 1.5) % 2 ? 'idle' : 'walk2';
     }
   }
 
-  /** 地面紅框預警：需在所有角色之前繪製 */
+  /** 像素緩衝層（世界座標） */
+  draw(ctx: CanvasRenderingContext2D, time: number) {
+    const S = getSprites();
+    this.animClock += 1 / 60;
+    const { x, y } = this.pos;
+    const pose = this.pose;
+    const img = (this.flash > 0 ? S.beastWhite : S.beast)[pose];
+    const dirX = this.state === 'TELEGRAPH' || this.state === 'ATTACK' ? this.atkDir.x : Math.cos(this.facing);
+    const flip = dirX < 0;
+    const shake = this.state === 'TELEGRAPH' ? (Math.floor(time * 30) % 2 ? PX : -PX) : 0;
+    blit(ctx, S.shadowL, x, y + 46, { ay: 0.5 });
+    if (this.state === 'RECOVER' && this.hp > 0) {
+      // 破綻金色虛線圈
+      ctx.strokeStyle = Math.floor(time * 8) % 2 ? '#ffd23f' : '#b8901f';
+      ctx.lineWidth = 4;
+      ctx.setLineDash([12, 8]);
+      ctx.beginPath();
+      ctx.ellipse(x, y + 30, this.radius + 22, (this.radius + 22) * 0.45, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    // 圖中身體中心約在 (42, 34) 像素
+    blit(ctx, img, x + shake, y - 34 * PX + img.height * PX, { ax: 42 / img.width, ay: 1, flip });
+
+    if (this.state === 'RECOVER' && this.hp > 0) {
+      // 喘氣蒸氣（像素雲）
+      for (let i = 0; i < 3; i++) {
+        const t = (time * 1.1 + i / 3) % 1;
+        const hx = x + (flip ? -1 : 1) * 56;
+        ctx.globalAlpha = (1 - t) * 0.85;
+        ctx.fillStyle = '#d9d2e0';
+        const s = Math.round((3 + t * 4)) * PX;
+        ctx.fillRect(Math.round((hx + (i - 1) * 10) / PX) * PX, Math.round((y - 40 - t * 40) / PX) * PX, s, s);
+      }
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  /** 全解析度文字層 */
+  drawOverlay(ctx: CanvasRenderingContext2D, time: number) {
+    if (this.hp <= 0) return;
+    const x = this.pos.x;
+    const y = Math.max(this.pos.y, 230); // 不要被上方 HUD 擋住
+    if (this.state === 'TELEGRAPH') {
+      pixelText(ctx, '!', x, y - 110 + (Math.floor(time * 12) % 2) * 4, 48, '#ff3b2a');
+    } else if (this.state === 'RECOVER') {
+      const k = 1 - this.stateTime / MONSTER_TUNING.recoverDur;
+      pixelText(ctx, '破綻！', x, y - 120, 24, '#ffd23f');
+      ctx.fillStyle = '#1a1222';
+      ctx.fillRect(Math.round(x - 34), Math.round(y - 100), 68, 10);
+      ctx.fillStyle = '#ffd23f';
+      ctx.fillRect(Math.round(x - 32), Math.round(y - 98), Math.round(64 * k / 2) * 2, 6);
+    }
+  }
+
+  /** 地面紅框預警：需在所有角色之前繪製（抖色像素風） */
   drawTelegraph(ctx: CanvasRenderingContext2D) {
     if (this.state !== 'TELEGRAPH' || this.hp <= 0) return;
     const p = this.telegraphProgress;
     const T = MONSTER_TUNING;
     ctx.save();
-    // 預警區域只畫在鬥技場內
     ctx.beginPath();
     ctx.arc(ARENA.cx, ARENA.cy, ARENA.r, 0, Math.PI * 2);
     ctx.clip();
+    const lo = ditherPattern(ctx, '#ff2a2a', 'lo');
+    const hi = ditherPattern(ctx, '#ff4a3a', 'mid');
     if (this.attack === 'charge') {
       const w = this.radius * 2 + 16;
       ctx.translate(this.atkOrigin.x, this.atkOrigin.y);
       ctx.rotate(Math.atan2(this.atkDir.y, this.atkDir.x));
       const L = T.chargeLength + this.radius;
-      ctx.fillStyle = 'rgba(255,40,40,0.18)';
+      ctx.fillStyle = lo;
       ctx.fillRect(0, -w / 2, L, w);
-      ctx.strokeStyle = 'rgba(255,60,60,0.85)';
-      ctx.lineWidth = 3;
+      ctx.fillStyle = hi;
+      ctx.fillRect(0, -w / 2, L * p, w);
+      ctx.strokeStyle = '#ff3b2a';
+      ctx.lineWidth = 4;
       ctx.strokeRect(0, -w / 2, L, w);
       // 由 0% 填滿至 100% 的亮紅進度條
-      ctx.fillStyle = 'rgba(255,50,50,0.38)';
-      ctx.fillRect(0, -w / 2, L * p, w);
-      ctx.fillStyle = '#ff3b3b';
-      ctx.fillRect(0, -3, L * p, 6);
+      ctx.fillStyle = '#ff5a3a';
+      ctx.fillRect(0, -4, L * p, 8);
+      ctx.fillStyle = '#ffd0c0';
+      ctx.fillRect(Math.max(0, L * p - 8), -4, 8, 8);
       // 箭頭
-      ctx.fillStyle = 'rgba(255,80,80,0.6)';
+      ctx.fillStyle = '#ff3b2a';
       for (let i = 1; i <= 3; i++) {
         const ax = (L * i) / 4;
         ctx.beginPath();
-        ctx.moveTo(ax - 14, -14); ctx.lineTo(ax + 6, 0); ctx.lineTo(ax - 14, 14);
+        ctx.moveTo(ax - 16, -16); ctx.lineTo(ax + 6, 0); ctx.lineTo(ax - 16, 16); ctx.lineTo(ax - 10, 0);
         ctx.fill();
       }
     } else {
       const R = T.slamRadius;
       ctx.translate(this.pos.x, this.pos.y);
-      ctx.fillStyle = 'rgba(255,40,40,0.18)';
+      ctx.fillStyle = lo;
       ctx.beginPath();
       ctx.arc(0, 0, R, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(255,60,60,0.85)';
-      ctx.lineWidth = 3;
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(255,50,50,0.35)';
+      ctx.fillStyle = hi;
       ctx.beginPath();
       ctx.arc(0, 0, R * p, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = '#ff3b3b';
-      ctx.lineWidth = 6;
+      ctx.strokeStyle = '#ff3b2a';
+      ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.arc(0, 0, R - 4, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p);
+      ctx.arc(0, 0, R, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = '#ff5a3a';
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      ctx.arc(0, 0, R - 8, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p);
       ctx.stroke();
     }
     ctx.restore();
-    // 頭頂驚嘆號
-    ctx.font = '900 26px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillStyle = hexA('#ff3b3b', 0.6 + 0.4 * Math.sin(this.stateTime * 30));
-    ctx.fillText('!', this.pos.x, this.pos.y - this.radius - 20);
   }
 }
 
@@ -387,24 +361,10 @@ export class TrainingDummy implements HitTarget {
     this.wobble = Math.max(0, this.wobble - dt * 3);
   }
   draw(ctx: CanvasRenderingContext2D, time: number) {
+    const S = getSprites();
     const { x, y } = this.pos;
-    const tilt = Math.sin(time * 40) * this.wobble * 0.15;
-    ctx.fillStyle = 'rgba(0,0,0,0.4)';
-    ctx.beginPath();
-    ctx.ellipse(x, y + 22, 30, 12, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.save();
-    ctx.translate(x, y + 20);
-    ctx.rotate(tilt);
-    const white = this.flash > 0;
-    ctx.fillStyle = white ? '#fff' : '#8b6a43';
-    ctx.fillRect(-12, -60, 24, 60);
-    ctx.fillStyle = white ? '#fff' : '#a88252';
-    ctx.fillRect(-34, -48, 68, 12);
-    ctx.fillStyle = white ? '#fff' : '#c9a06b';
-    ctx.beginPath();
-    ctx.arc(0, -66, 16, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    const tilt = Math.sin(time * 40) * this.wobble * 0.12;
+    blit(ctx, S.shadowS, x, y + 26, { ay: 0.5 });
+    blit(ctx, this.flash > 0 ? S.dummyWhite : S.dummy, x, y + 28, { ay: 1, rot: tilt || undefined });
   }
 }

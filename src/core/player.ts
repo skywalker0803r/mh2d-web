@@ -1,6 +1,8 @@
 // 玩家狀態機、移動、蓄力大劍、翻滾無敵幀
 import type { PlayerState, Vec2, WeaponDef, HitTarget } from '../types';
 import { Engine, ARENA, clampToArena, angleDiff, len, hexA } from './engine';
+import { getSprites, type Dir } from '../art/sprites';
+import { blit, ditherPattern, PX } from '../art/draw';
 import type { Input } from './input';
 
 export const PLAYER_TUNING = {
@@ -28,7 +30,7 @@ export const PLAYER_TUNING = {
   swingHitAt: 0.05, // 揮擊判定時間點
 };
 
-interface Afterimage { x: number; y: number; angle: number; life: number }
+interface Afterimage { x: number; y: number; angle: number; life: number; dir: Dir; frame: number; rot: number }
 
 export class Player {
   pos: Vec2;
@@ -177,7 +179,7 @@ export class Player {
         this.afterimageTimer -= dt;
         if (this.afterimageTimer <= 0) {
           this.afterimageTimer = 0.035;
-          this.afterimages.push({ x: this.pos.x, y: this.pos.y, angle: this.facing, life: 0.22 });
+          this.afterimages.push({ x: this.pos.x, y: this.pos.y, angle: this.facing, life: 0.22, dir: this.dir, frame: 0, rot: this.rollAngle });
         }
         if (this.stateTime >= T.dodgeDur) {
           this.dodgeCd = T.dodgeCooldown;
@@ -198,7 +200,7 @@ export class Player {
       this.afterimageTimer -= dt;
       if (this.afterimageTimer <= 0) {
         this.afterimageTimer = 0.05;
-        this.afterimages.push({ x: this.pos.x, y: this.pos.y, angle: this.facing, life: 0.15 });
+        this.afterimages.push({ x: this.pos.x, y: this.pos.y, angle: this.facing, life: 0.15, dir: this.dir, frame: this.walkFrame, rot: 0 });
       }
     }
 
@@ -249,7 +251,7 @@ export class Player {
       const hy = t.pos.y - Math.sin(a) * t.radius * 0.6;
       const gold = exposed || lvl === 3;
       engine.damageText(hx, hy - t.radius * 0.5, dmg, gold);
-      if (exposed) engine.label(hx + 58, hy - t.radius * 0.5 - 6, '弱點！', '#ffd23f');
+      if (exposed) engine.label(hx, hy - t.radius * 0.5 - 52, '弱點！', '#ffd23f');
       engine.sparks(hx, hy, a, 8 + Math.floor(Math.random() * 7));
     }
     if (hitAny) {
@@ -286,92 +288,125 @@ export class Player {
     return true;
   }
 
-  draw(ctx: CanvasRenderingContext2D, time: number) {
-    const { x, y } = this.pos;
-    const w = this.weapon;
-    // 殘影
-    for (const a of this.afterimages) {
-      ctx.globalAlpha = (a.life / 0.22) * 0.35;
-      ctx.fillStyle = '#7fd3ff';
-      ctx.beginPath();
-      ctx.arc(a.x, a.y, this.radius, 0, Math.PI * 2);
-      ctx.fill();
+  private walkClock = 0;
+  get dir(): Dir {
+    const c = Math.cos(this.facing), sn = Math.sin(this.facing);
+    if (Math.abs(c) > Math.abs(sn) * 1.1) return c > 0 ? 'right' : 'left';
+    return sn > 0 ? 'down' : 'up';
+  }
+  get walkFrame(): number {
+    if (this.state !== 'MOVE') return this.state === 'ATTACK' ? 1 : 0;
+    return [1, 0, 2, 0][Math.floor(this.walkClock * 9) % 4];
+  }
+  get rollAngle(): number {
+    if (this.state !== 'DODGE') return 0;
+    const sgn = Math.cos(this.facing) >= 0 ? 1 : -1;
+    return sgn * (this.stateTime / PLAYER_TUNING.dodgeDur) * Math.PI * 2;
+  }
+  /** 劍的角度（劍尖方向）與是否畫在身體後面 */
+  private swordPose(): { angle: number; behind: boolean } | null {
+    const f = this.facing;
+    if (this.state === 'DODGE') return null;
+    if (this.state === 'CHARGE') {
+      // 高舉過肩：劍尖朝身後上方
+      const a = f + Math.PI * 0.8 * (Math.cos(f) >= 0 ? -1 : 1);
+      return { angle: a, behind: Math.sin(a) < 0.2 };
     }
-    ctx.globalAlpha = 1;
+    if (this.state === 'ATTACK') {
+      const k = Math.min(1, this.stateTime / 0.09);
+      const arc = this.weapon.swingArcRad;
+      const sgn = Math.cos(f) >= 0 ? 1 : -1;
+      const a = f - sgn * arc / 2 + sgn * arc * k;
+      return { angle: a, behind: Math.sin(a) < -0.3 };
+    }
+    // 背在背上
+    const d = this.dir;
+    const a = d === 'left' ? -Math.PI * 0.25 : d === 'right' ? -Math.PI * 0.75 : -Math.PI * 0.7;
+    return { angle: a, behind: d !== 'up' };
+  }
 
-    // 蓄力光圈 白 → 黃 → 紅
+  /** 地面層（在所有角色之前畫）：蓄力光圈與揮擊範圍預覽 */
+  drawGround(ctx: CanvasRenderingContext2D, time: number) {
+    const { x, y } = this.pos;
+    // 蓄力光圈 白 → 黃 → 紅（像素圓環 + 抖色範圍預覽）
     if (this.state === 'CHARGE') {
       const lvl = this.chargeLevel;
       const color = lvl === 3 ? '#ff4040' : lvl === 2 ? '#ffd23f' : '#ffffff';
-      const pulse = lvl === 3 ? Math.sin(time * 22) * 0.5 + 0.5 : 0;
+      const pulse = lvl === 3 ? Math.round(Math.sin(time * 22) * 0.5 + 0.5) : 0;
       let prog: number;
       if (lvl === 1) prog = this.chargeTime / PLAYER_TUNING.charge2At;
       else if (lvl === 2) prog = (this.chargeTime - PLAYER_TUNING.charge2At) / (PLAYER_TUNING.charge3At - PLAYER_TUNING.charge2At);
       else prog = 1;
-      const R = 30 + lvl * 6 + pulse * 6;
-      ctx.fillStyle = hexA(color, 0.12 + pulse * 0.15);
-      ctx.beginPath();
-      ctx.arc(x, y, R, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = hexA(color, 0.35);
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(x, y, R, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 5;
-      ctx.beginPath();
-      ctx.arc(x, y, R, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, prog));
-      ctx.stroke();
-      // 揮擊範圍預覽
-      ctx.fillStyle = hexA(color, 0.07);
+      const w = this.weapon;
+      ctx.fillStyle = ditherPattern(ctx, hexA(color, 0.5), 'lo');
       ctx.beginPath();
       ctx.moveTo(x, y);
       ctx.arc(x, y, w.swingRange, this.facing - w.swingArcRad / 2, this.facing + w.swingArcRad / 2);
       ctx.closePath();
       ctx.fill();
+      const R = 34 + lvl * 4 + pulse * 6;
+      ctx.strokeStyle = hexA(color, 0.35);
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.ellipse(x, y + 8, R, R * 0.7, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.ellipse(x, y + 8, R, R * 0.7, 0, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, prog));
+      ctx.stroke();
+      if (lvl === 3 && pulse) {
+        ctx.fillStyle = ditherPattern(ctx, '#ff4040', 'lo');
+        ctx.beginPath();
+        ctx.ellipse(x, y + 8, R, R * 0.7, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+  }
+
+  draw(ctx: CanvasRenderingContext2D, time: number) {
+    const S = getSprites();
+    const { x, y } = this.pos;
+    if (this.state === 'MOVE') this.walkClock += 1 / 60;
+    const feetY = y + 16;
+
+    // i-frame 殘影（青色剪影）
+    for (const a of this.afterimages) {
+      const img = S.hunterGhost[a.dir][a.frame];
+      blit(ctx, img, a.x, a.rot ? a.y + 4 : a.y + 16, { alpha: (a.life / 0.22) * 0.55, rot: a.rot || undefined, ay: a.rot ? 0.6 : 1 });
     }
 
     // 影子
-    ctx.fillStyle = 'rgba(0,0,0,0.35)';
-    ctx.beginPath();
-    ctx.ellipse(x, y + this.radius * 0.8, this.radius, this.radius * 0.45, 0, 0, Math.PI * 2);
-    ctx.fill();
+    blit(ctx, S.shadowS, x, feetY + 2, { ay: 0.5 });
 
-    // 大劍（背在身上 / 舉起）
-    const swordAngle =
-      this.state === 'CHARGE' ? this.facing + Math.PI * 0.75 :
-      this.state === 'ATTACK' ? this.facing + Math.PI * 0.75 - Math.min(1, this.stateTime / 0.1) * Math.PI * 1.25 :
-      this.facing + Math.PI * 0.85;
-    const sx = x + Math.cos(swordAngle) * 8;
-    const sy = y + Math.sin(swordAngle) * 8;
-    ctx.save();
-    ctx.translate(sx, sy);
-    ctx.rotate(swordAngle);
-    ctx.fillStyle = '#5a4630';
-    ctx.fillRect(0, -3, 10, 6);
-    ctx.fillStyle = w.color;
-    ctx.fillRect(10, -6, 34, 12);
-    ctx.beginPath();
-    ctx.moveTo(44, -6); ctx.lineTo(52, 0); ctx.lineTo(44, 6);
-    ctx.fill();
-    ctx.restore();
+    const sw = this.swordPose();
+    const swordImg = S.swords[this.weapon.id] ?? S.swords.iron_gs;
+    const drawSword = () => {
+      if (!sw) return;
+      const hand = this.state === 'IDLE' || this.state === 'MOVE' || this.state === 'HEAL'
+        ? { x: x + (this.dir === 'left' ? 4 : this.dir === 'right' ? -4 : 0), y: y - 2 }
+        : { x: x + Math.cos(this.facing) * 6, y: y + Math.sin(this.facing) * 4 - 2 };
+      blit(ctx, swordImg, hand.x, hand.y, { rot: sw.angle + Math.PI / 2, ax: 0.5, ay: 0.84 });
+    };
+    if (sw?.behind) drawSword();
 
     // 本體
-    const dodging = this.state === 'DODGE';
-    ctx.globalAlpha = this.invincible ? 0.65 : 1;
-    ctx.fillStyle = this.hurtFlash > 0 ? '#ffffff' : dodging ? '#7fd3ff' : '#3fa9f5';
-    ctx.beginPath();
-    ctx.arc(x, y, this.radius * (dodging ? 0.85 : 1), 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#0d2a44';
-    ctx.lineWidth = 3;
-    ctx.stroke();
-    // 朝向指示
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(x + Math.cos(this.facing) * 9, y + Math.sin(this.facing) * 9, 4, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.globalAlpha = 1;
+    const jitter = this.state === 'CHARGE' && this.chargeLevel === 3 ? (Math.random() < 0.5 ? -PX : PX) : 0;
+    const set = this.hurtFlash > 0 ? S.hunterWhite : S.hunter;
+    const img = set[this.dir][this.walkFrame];
+    const blink = this.invincible && this.state !== 'DODGE' && Math.floor(time * 20) % 2 === 0;
+    if (this.state === 'DODGE') {
+      blit(ctx, img, x, y + 4, { rot: this.rollAngle, ay: 0.6 });
+    } else if (!blink) {
+      blit(ctx, img, x + jitter, feetY, { ay: 1 });
+    }
+    if (sw && !sw.behind) drawSword();
+
+    // 喝藥
+    if (this.state === 'HEAL') {
+      const lift = Math.min(1, this.stateTime / 0.12) * 10;
+      blit(ctx, S.potion, x + 10, y - 26 - lift, { ay: 1 });
+    }
   }
 }

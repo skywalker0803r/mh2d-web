@@ -7,113 +7,136 @@
   <title>MH2D — 鬥技場無限刷寶</title>
   <style>
     :root {
-      --bg: #12151b; --panel: #1b2029; --panel2: #232a35; --line: #343d4c;
-      --text: #e7ebf1; --muted: #8d97a8; --accent: #ffb347; --gold: #ffd23f;
-      --hp: #e8484f; --sta: #f2c14e; --ok: #5fd38a; --blue: #3fa9f5;
+      --ink: #1a1222; --stone0: #17111b; --stone1: #231b27; --stone2: #2f2537; --stone3: #4c3f52; --stone4: #7a6c80;
+      --text: #f2e6c8; --muted: #a8998a; --lava: #ef6a14; --lava2: #ffa22a; --gold: #ffd23f; --hp: #d8463f; --sta: #e6b63d; --ok: #7fe0a0;
+      --font: "Fusion Pixel 12px Proportional TC", "Microsoft JhengHei", monospace;
     }
     * { box-sizing: border-box; }
-    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
-      font-family: system-ui, -apple-system, "Segoe UI", "Microsoft JhengHei", "PingFang TC", sans-serif; overflow: hidden; }
-    #wrap { position: absolute; left: 50%; top: 50%; transform-origin: 0 0; width: 1280px; height: 720px; }
-    canvas { display: block; width: 1280px; height: 720px; background: #1e222a; cursor: crosshair; }
+    html, body { margin: 0; height: 100%; background: #0c080f; color: var(--text); font-family: var(--font); font-size: 24px; line-height: 1.25; overflow: hidden; -webkit-font-smoothing: none; }
+    #wrap { position: absolute; left: 50%; top: 50%; transform-origin: 0 0; width: 1280px; height: 720px; image-rendering: pixelated; }
+    canvas { display: block; width: 1280px; height: 720px; background: #0c080f; cursor: crosshair; image-rendering: pixelated; }
     .hidden { display: none !important; }
-    button { font: inherit; cursor: pointer; border: 1px solid var(--line); background: var(--panel2); color: var(--text);
-      border-radius: 8px; padding: 10px 16px; transition: background .12s, transform .05s; }
-    button:hover:not(:disabled) { background: #2d3644; }
-    button:active:not(:disabled) { transform: translateY(1px); }
-    button:disabled { opacity: .45; cursor: not-allowed; }
-    button.primary { background: #c8571f; border-color: #e46c2f; font-weight: 700; }
-    button.primary:hover:not(:disabled) { background: #dc6427; }
-    button.gold { background: #6b5513; border-color: #b8901f; }
+    img.px { image-rendering: pixelated; display: inline-block; vertical-align: middle; }
+
+    /* ── 像素外框 ── */
+    .frame { background: var(--stone1); border: 4px solid var(--ink);
+      box-shadow: inset 4px 4px 0 var(--stone3), inset -4px -4px 0 var(--stone0);
+      clip-path: polygon(4px 0, calc(100% - 4px) 0, calc(100% - 4px) 4px, 100% 4px, 100% calc(100% - 4px), calc(100% - 4px) calc(100% - 4px), calc(100% - 4px) 100%, 4px 100%, 4px calc(100% - 4px), 0 calc(100% - 4px), 0 4px, 4px 4px); }
+    .inset { background: var(--stone0); border: 4px solid var(--ink); box-shadow: inset 4px 4px 0 #0d0910, inset -4px -4px 0 var(--stone2); }
+    .outline-text { text-shadow: 4px 0 0 var(--ink), -4px 0 0 var(--ink), 0 4px 0 var(--ink), 0 -4px 0 var(--ink), 4px 4px 0 var(--ink), -4px -4px 0 var(--ink), 4px -4px 0 var(--ink), -4px 4px 0 var(--ink); }
+    .outline-sm { text-shadow: 2px 0 0 var(--ink), -2px 0 0 var(--ink), 0 2px 0 var(--ink), 0 -2px 0 var(--ink), 2px 2px 0 var(--ink), -2px -2px 0 var(--ink), 2px -2px 0 var(--ink), -2px 2px 0 var(--ink); }
+
+    button { font: inherit; color: var(--text); cursor: pointer; background: var(--stone3); border: 4px solid var(--ink); padding: 6px 18px 8px;
+      box-shadow: inset -4px -4px 0 var(--stone2), inset 4px 4px 0 var(--stone4); text-shadow: 2px 2px 0 var(--ink); }
+    button:hover:not(:disabled) { background: #5d4f63; }
+    button:active:not(:disabled) { box-shadow: inset 4px 4px 0 var(--stone2); padding: 8px 16px 6px 20px; }
+    button:disabled { cursor: not-allowed; background: var(--stone2); color: #6f6376; box-shadow: inset 4px 4px 0 var(--stone1); text-shadow: none; }
+    button.primary { background: #c2410c; box-shadow: inset -4px -4px 0 #7a1e10, inset 4px 4px 0 var(--lava2); }
+    button.primary:hover:not(:disabled) { background: #dc5410; }
+    button.primary:active:not(:disabled) { box-shadow: inset 4px 4px 0 #7a1e10; }
+    button.gold { background: #b8901f; box-shadow: inset -4px -4px 0 #6b5513, inset 4px 4px 0 #ffe07a; }
 
     /* ── HUD ── */
     #hud { position: absolute; inset: 0; pointer-events: none; }
-    .bars { position: absolute; left: 20px; top: 18px; width: 300px; }
-    .bar { height: 16px; background: rgba(0,0,0,.55); border: 1px solid rgba(255,255,255,.15); border-radius: 4px; overflow: hidden; position: relative; margin-bottom: 6px; }
-    .bar > i { position: absolute; left: 0; top: 0; bottom: 0; display: block; transition: width .12s; }
-    .bar.hp > i.fill { background: linear-gradient(#ff6a6a, var(--hp)); }
-    .bar.hp > i.lag { background: rgba(255,255,255,.35); transition: width .6s .2s; }
-    .bar.sta { height: 9px; }
-    .bar.sta > i { background: linear-gradient(#ffe08a, var(--sta)); transition: none; }
-    .bar span { position: absolute; right: 6px; top: -1px; font-size: 12px; font-weight: 700; text-shadow: 0 1px 2px #000; }
-    .potions { font-size: 14px; color: #bff5cf; text-shadow: 0 1px 2px #000; margin-top: 2px; }
-    .potions b { color: #fff; }
-    .boss { position: absolute; left: 50%; top: 16px; transform: translateX(-50%); width: 520px; text-align: center; }
-    .boss .name { font-weight: 800; font-size: 16px; letter-spacing: 1px; text-shadow: 0 1px 3px #000; margin-bottom: 4px; }
-    .boss .name em { font-style: normal; color: var(--accent); margin-left: 8px; }
-    .boss .bar { height: 12px; }
-    .boss .bar > i.fill { background: linear-gradient(#ff9a3c, #c8571f); }
-    .hint { position: absolute; left: 0; right: 0; bottom: 12px; text-align: center; font-size: 13px; color: rgba(231,235,241,.55); }
-    .hint kbd { background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.15); border-radius: 4px; padding: 1px 6px; font-family: inherit; color: #fff; }
-    .weapon-tag { position: absolute; right: 20px; top: 18px; text-align: right; font-size: 13px; color: var(--muted); text-shadow: 0 1px 2px #000; }
-    .weapon-tag b { color: var(--text); font-size: 15px; }
-    #dummy-stats { position: absolute; right: 20px; top: 70px; text-align: right; font-size: 13px; color: var(--muted); }
+    .pbox { position: absolute; left: 16px; top: 14px; display: flex; gap: 10px; align-items: flex-start; padding: 8px 12px 8px 8px; }
+    .portrait { width: 64px; height: 64px; display: grid; place-items: center; }
+    .bars { width: 270px; }
+    .bar { position: relative; height: 24px; background: #0d0910; border: 4px solid var(--ink); margin-bottom: 4px; }
+    .bar > i { position: absolute; left: 0; top: 0; bottom: 0; display: block; }
+    .bar.hp > i.fill { background: linear-gradient(#ff8a7a 0 4px, var(--hp) 4px calc(100% - 4px), #8c2232 calc(100% - 4px)); transition: width .1s steps(4); }
+    .bar.hp > i.lag { background: #f2e6c8; transition: width .5s .25s steps(8); }
+    .bar .ticks { position: absolute; inset: 0; background: repeating-linear-gradient(90deg, transparent 0 26px, rgba(13,9,16,.6) 26px 28px); }
+    .bar.sta { height: 16px; }
+    .bar.sta > i { background: linear-gradient(#fff1a8 0 4px, var(--sta) 4px); }
+    .bar span { position: absolute; right: 6px; top: -4px; font-size: 24px; text-shadow: 2px 2px 0 var(--ink); }
+    .potions { display: flex; align-items: center; gap: 6px; font-size: 24px; }
+    .potions b { color: var(--ok); }
+    .boss { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); width: 420px; padding: 6px 14px 10px; }
+    .boss .name { display: flex; justify-content: space-between; align-items: center; margin-bottom: 2px; }
+    .boss .name em { font-style: normal; color: var(--lava2); }
+    .boss .bar { height: 20px; margin: 0; }
+    .boss .bar > i.fill { background: linear-gradient(#ffa22a 0 4px, #c2410c 4px calc(100% - 4px), #7a1e10 calc(100% - 4px)); transition: width .12s steps(4); }
+    .weapon-tag { position: absolute; right: 16px; top: 14px; padding: 8px 14px; display: flex; gap: 10px; align-items: center; }
+    .weapon-tag small { display: block; color: var(--muted); font-size: 24px; }
+    #dummy-stats { position: absolute; right: 16px; top: 100px; padding: 8px 14px; text-align: right; }
+    .hint { position: absolute; left: 50%; transform: translateX(-50%); bottom: 10px; padding: 4px 14px; font-size: 24px; color: var(--muted); white-space: nowrap; }
+    .hint b { color: var(--text); font-weight: normal; }
 
     /* ── 面板 ── */
-    .screen { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(10,12,16,.72); backdrop-filter: blur(3px); }
-    .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 26px 30px; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
-    h1 { margin: 0 0 4px; font-size: 30px; letter-spacing: 2px; }
-    h1 small { font-size: 14px; color: var(--muted); letter-spacing: 0; margin-left: 10px; font-weight: 500; }
-    h2 { margin: 0 0 14px; font-size: 20px; }
-    .sub { color: var(--muted); margin: 0 0 18px; font-size: 14px; }
-    #camp .panel { width: 900px; display: grid; grid-template-columns: 1.15fr 1fr; gap: 26px; }
-    .card { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 14px; }
-    .card h3 { margin: 0 0 10px; font-size: 14px; color: var(--muted); font-weight: 600; letter-spacing: 1px; }
+    .screen { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+      background: repeating-conic-gradient(rgba(10,6,14,.82) 0 25%, rgba(10,6,14,.6) 0 50%) 0 0 / 4px 4px; }
+    .panel { padding: 22px 26px; }
+    h1 { margin: 0; font-size: 48px; font-weight: normal; color: var(--lava2); }
+    h2 { margin: 0 0 12px; font-size: 36px; font-weight: normal; color: var(--lava2); }
+    .sub { color: var(--muted); margin: 4px 0 14px; }
+    .card { padding: 12px 14px; margin-bottom: 12px; }
+    .card h3 { margin: 0 0 8px; font-size: 24px; font-weight: normal; color: var(--lava2); }
+    #camp .panel { width: 1100px; display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
     .rank-row { display: flex; align-items: center; gap: 10px; }
-    .rank-row .rank { font-size: 34px; font-weight: 900; color: var(--accent); min-width: 120px; text-align: center; }
-    .rank-row button { width: 42px; padding: 8px 0; font-size: 18px; }
-    .rank-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; max-height: 76px; overflow-y: auto; }
-    .rank-list button { padding: 4px 10px; font-size: 13px; }
-    .rank-list button.sel { background: #c8571f; border-color: #e46c2f; }
-    .stat-grid { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 14px; }
+    .rank-row .rank { font-size: 48px; color: var(--gold); min-width: 200px; text-align: center; }
+    .rank-row button { width: 56px; padding: 4px 0 6px; }
+    .rank-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; max-height: 92px; overflow-y: auto; }
+    .rank-list button { padding: 0 10px 2px; }
+    .rank-list button.sel { background: #c2410c; box-shadow: inset -4px -4px 0 #7a1e10, inset 4px 4px 0 var(--lava2); }
+    .monster-card { display: flex; gap: 14px; align-items: center; }
+    .monster-card .pic { padding: 6px; }
+    .stat-grid { display: grid; grid-template-columns: auto 1fr; gap: 0 14px; margin: 0; }
     .stat-grid dt { color: var(--muted); }
-    .stat-grid dd { margin: 0; font-weight: 700; }
-    .inv { display: flex; gap: 10px; }
-    .mat { flex: 1; background: rgba(0,0,0,.2); border-radius: 8px; padding: 10px; text-align: center; border: 1px solid var(--line); }
-    .mat .dot { width: 14px; height: 14px; border-radius: 3px; display: inline-block; vertical-align: -2px; margin-right: 6px; transform: rotate(45deg); }
-    .mat .n { font-size: 22px; font-weight: 800; display: block; margin-top: 4px; }
-    .mat .nm { font-size: 12px; color: var(--muted); }
+    .stat-grid dd { margin: 0; }
+    .inv { display: flex; gap: 8px; }
+    .mat { flex: 1; padding: 8px 6px; text-align: center; }
+    .mat .n { display: block; font-size: 36px; line-height: 1; margin-top: 2px; }
+    .mat .nm { display: block; color: var(--muted); }
+    .equip { display: flex; gap: 12px; align-items: center; }
+    .equip .nm { font-size: 36px; }
+    .equip .dmg { color: var(--muted); }
     .actions { display: flex; flex-direction: column; gap: 10px; }
-    .actions .primary { font-size: 18px; padding: 14px; }
+    .actions .primary { font-size: 36px; padding: 10px; }
     .actions .row { display: flex; gap: 10px; }
     .actions .row button { flex: 1; }
-    .danger-link { background: none; border: none; color: #c06b6b; font-size: 12px; padding: 4px; align-self: flex-end; }
-    .danger-link:hover:not(:disabled) { background: none; text-decoration: underline; }
+    .danger-link { background: none !important; border: none; box-shadow: none !important; color: #c9625a; padding: 0; align-self: flex-end; text-shadow: none; }
+    .danger-link:hover:not(:disabled) { text-decoration: underline; }
 
-    /* 鍛造台 */
-    #forge .panel { width: 820px; }
+    #forge .panel { width: 1100px; padding: 16px 22px; }
+    .forge-head { display: flex; justify-content: space-between; align-items: center; gap: 20px; margin-bottom: 12px; }
+    .forge-head .inv { width: auto; }
+    .forge-head .mat { display: flex; align-items: center; gap: 8px; padding: 4px 12px; }
+    .forge-head .mat .nm { display: none; }
+    .forge-head .mat .n { font-size: 24px; margin: 0; }
     .weapons { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-    .wcard { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
-    .wcard.equipped { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold) inset; }
-    .wcard .top { display: flex; justify-content: space-between; align-items: baseline; }
-    .wcard .wn { font-weight: 800; font-size: 16px; }
-    .wcard .tier { font-size: 12px; color: var(--muted); }
-    .wcard .swatch { display: inline-block; width: 26px; height: 6px; border-radius: 3px; margin-right: 8px; vertical-align: middle; }
-    .wcard .dmg { font-size: 13px; color: var(--muted); }
-    .wcard .dmg b { color: var(--text); }
-    .cost { display: flex; gap: 8px; flex-wrap: wrap; font-size: 13px; min-height: 22px; }
-    .cost span { background: rgba(0,0,0,.25); padding: 2px 8px; border-radius: 10px; }
-    .cost span.lack { color: #ff8080; }
-    .wcard .status { font-size: 12px; color: var(--muted); }
-    .forge-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 16px; }
-    #forge-msg { font-size: 14px; color: var(--ok); min-height: 20px; }
+    .wcard { padding: 8px 12px; display: grid; grid-template-columns: 76px 1fr; gap: 0 14px; align-items: center; }
+    .wcard.equipped { background: #3a2e1a; box-shadow: inset 4px 4px 0 #b8901f, inset -4px -4px 0 #6b5513; }
+    .wcard .icon { grid-row: span 4; display: grid; place-items: center; }
+    .wcard .top { display: flex; justify-content: space-between; }
+    .wcard .wn { font-size: 24px; color: var(--text); }
+    .wcard .tier { color: var(--muted); }
+    .wcard .dmg { color: var(--muted); }
+    .wcard .dmg b { color: var(--text); font-weight: normal; }
+    .cost { display: flex; gap: 10px; flex-wrap: wrap; min-height: 28px; }
+    .cost span { display: inline-flex; align-items: center; gap: 4px; }
+    .cost span.lack { color: #ff7a6a; }
+    .wcard .status { color: var(--muted); }
+    .wcard button { grid-column: 1 / -1; margin-top: 4px; padding-top: 2px; padding-bottom: 4px; }
+    .forge-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; }
+    #forge-msg { color: var(--ok); min-height: 30px; }
 
-    /* 結算 */
-    #result .panel { width: 480px; text-align: center; }
-    #result h1 { font-size: 40px; margin-bottom: 6px; }
-    #result h1.win { color: var(--gold); text-shadow: 0 0 24px rgba(255,210,63,.35); }
-    #result h1.lose { color: #9aa6b8; }
-    .drops { display: flex; justify-content: center; gap: 10px; margin: 18px 0; min-height: 70px; }
-    .drops .mat { flex: 0 0 110px; animation: pop .35s both; }
-    .unlock { color: var(--gold); font-weight: 800; margin-bottom: 14px; }
+    #result .panel { width: 640px; text-align: center; }
+    #result h1 { font-size: 72px; }
+    #result h1.win { color: var(--gold); }
+    #result h1.lose { color: #b8aec4; }
+    .drops { display: flex; justify-content: center; gap: 10px; margin: 16px 0; min-height: 110px; }
+    .drops .mat { flex: 0 0 150px; animation: pop .35s steps(4) both; }
+    .unlock { color: var(--gold); margin-bottom: 14px; animation: blink 1s steps(2) infinite; }
     .result-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
-    @keyframes pop { from { transform: scale(.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+    @keyframes pop { from { transform: scale(.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+    @keyframes blink { 50% { opacity: .55; } }
 
-    #pause .panel { width: 360px; text-align: center; }
-    #pause .actions { margin-top: 16px; }
-    #banner { position: absolute; left: 0; right: 0; top: 42%; text-align: center; font-size: 54px; font-weight: 900; letter-spacing: 6px; pointer-events: none;
-      text-shadow: 0 4px 20px rgba(0,0,0,.8); opacity: 0; transition: opacity .25s; }
-    #banner.show { opacity: 1; }
+    #pause .panel { width: 420px; text-align: center; }
+    #pause .actions { margin-top: 10px; }
+    #banner { position: absolute; left: 0; right: 0; top: 40%; text-align: center; font-size: 72px; pointer-events: none; opacity: 0; }
+    #banner.show { opacity: 1; animation: bannerIn .3s steps(3); }
+    @keyframes bannerIn { from { transform: scale(1.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+    #loading { position: absolute; inset: 0; display: grid; place-items: center; font-size: 36px; color: var(--lava2); background: #0c080f; }
   </style>
 </head>
 <body>
@@ -121,50 +144,55 @@
     <canvas id="game" width="1280" height="720"></canvas>
 
     <div id="hud" class="hidden">
-      <div class="bars">
-        <div class="bar hp"><i class="lag" id="hp-lag"></i><i class="fill" id="hp-fill"></i><span id="hp-text"></span></div>
-        <div class="bar sta"><i id="sta-fill"></i></div>
-        <div class="potions">回復藥 <b id="potion-count">5</b> / 5　<span style="opacity:.6">[Q]</span></div>
+      <div class="pbox frame">
+        <div class="portrait inset" id="hud-portrait"></div>
+        <div class="bars">
+          <div class="bar hp"><i class="lag" id="hp-lag"></i><i class="fill" id="hp-fill"></i><div class="ticks"></div><span id="hp-text"></span></div>
+          <div class="bar sta"><i id="sta-fill"></i></div>
+          <div class="potions" id="potion-row"><span id="potion-icon"></span>回復藥 <b id="potion-count">5</b>/5 <span style="color:var(--muted)">[Q]</span></div>
+        </div>
       </div>
-      <div class="boss" id="boss">
-        <div class="name"><span id="boss-name"></span><em id="boss-rank"></em></div>
-        <div class="bar"><i class="fill" id="boss-fill"></i></div>
+      <div class="boss frame" id="boss">
+        <div class="name outline-sm"><span id="boss-name"></span><em id="boss-rank"></em></div>
+        <div class="bar"><i class="fill" id="boss-fill"></i><div class="ticks"></div></div>
       </div>
-      <div class="weapon-tag">裝備<br /><b id="weapon-name"></b></div>
-      <div id="dummy-stats" class="hidden"></div>
-      <div class="hint">
-        <kbd>WASD</kbd> 移動　<kbd>左鍵</kbd>/<kbd>J</kbd> 按住蓄力・放開揮擊　<kbd>Space</kbd> 翻滾　<kbd>Q</kbd> 藥水　<kbd>Esc</kbd> 暫停
+      <div class="weapon-tag frame"><span id="weapon-icon"></span><div><small>裝備</small><span id="weapon-name"></span></div></div>
+      <div id="dummy-stats" class="frame hidden"></div>
+      <div class="hint frame">
+        <b>WASD</b> 移動　<b>左鍵/J</b> 蓄力斬　<b>Space</b> 翻滾　<b>Q</b> 藥水　<b>Esc</b> 暫停
       </div>
     </div>
-    <div id="banner"></div>
+    <div id="banner" class="outline-text"></div>
 
     <div id="camp" class="screen hidden">
-      <div class="panel">
+      <div class="panel frame">
         <div>
-          <h1>營地<small>2D 魔物獵人・無限刷寶</small></h1>
-          <p class="sub">討伐 → 拿素材 → 鍛造 → 挑戰更高 Rank。撤退不會失去任何素材。</p>
-          <div class="card">
-            <h3>選擇挑戰階級</h3>
+          <h1 class="outline-text">營地</h1>
+          <p class="sub">討伐 → 拿素材 → 鍛造 → 挑戰更高 Rank。撤退不會失去素材。</p>
+          <div class="card inset">
+            <h3>挑戰階級</h3>
             <div class="rank-row">
-              <button id="rank-dec" aria-label="降低階級">−</button>
-              <div class="rank" id="rank-label">Rank 1</div>
+              <button id="rank-dec" aria-label="降低階級">－</button>
+              <div class="rank outline-sm" id="rank-label">Rank 1</div>
               <button id="rank-inc" aria-label="提高階級">＋</button>
-              <div style="font-size:13px;color:var(--muted)">已解鎖至 <b id="unlocked-label" style="color:var(--text)">1</b></div>
+              <div style="color:var(--muted)">已解鎖 <span id="unlocked-label" style="color:var(--text)">1</span></div>
             </div>
             <div class="rank-list" id="rank-list"></div>
           </div>
-          <div class="card">
+          <div class="card inset">
             <h3 id="monster-title">討伐目標</h3>
-            <dl class="stat-grid" id="monster-stats"></dl>
+            <div class="monster-card">
+              <div class="pic" id="monster-pic"></div>
+              <dl class="stat-grid" id="monster-stats"></dl>
+            </div>
           </div>
         </div>
         <div>
-          <div class="card">
+          <div class="card inset">
             <h3>目前裝備</h3>
-            <div id="camp-weapon" style="font-size:18px;font-weight:800"></div>
-            <div id="camp-weapon-dmg" style="font-size:13px;color:var(--muted);margin-top:4px"></div>
+            <div class="equip"><span id="camp-weapon-icon"></span><div><div class="nm" id="camp-weapon"></div><div class="dmg" id="camp-weapon-dmg"></div></div></div>
           </div>
-          <div class="card">
+          <div class="card inset">
             <h3>素材箱</h3>
             <div class="inv" id="camp-inv"></div>
           </div>
@@ -181,9 +209,11 @@
     </div>
 
     <div id="forge" class="screen hidden">
-      <div class="panel">
-        <h2>鍛造台</h2>
-        <div class="card" style="margin-bottom:14px"><div class="inv" id="forge-inv"></div></div>
+      <div class="panel frame">
+        <div class="forge-head">
+          <h2 class="outline-text" style="margin:0">鍛造台</h2>
+          <div class="inv" id="forge-inv"></div>
+        </div>
         <div class="weapons" id="forge-list"></div>
         <div class="forge-foot">
           <div id="forge-msg"></div>
@@ -193,11 +223,11 @@
     </div>
 
     <div id="result" class="screen hidden">
-      <div class="panel">
-        <h1 id="result-title"></h1>
+      <div class="panel frame">
+        <h1 id="result-title" class="outline-text"></h1>
         <div class="sub" id="result-sub"></div>
         <div class="drops" id="result-drops"></div>
-        <div class="unlock hidden" id="result-unlock"></div>
+        <div class="unlock outline-sm hidden" id="result-unlock"></div>
         <div class="result-actions">
           <button id="res-forge">返回鍛造台</button>
           <button id="res-retry">再戰本階</button>
@@ -207,8 +237,8 @@
     </div>
 
     <div id="pause" class="screen hidden">
-      <div class="panel">
-        <h2>暫停</h2>
+      <div class="panel frame">
+        <h2 class="outline-text">暫停</h2>
         <div class="actions">
           <button class="primary" id="pause-resume">繼續</button>
           <button id="pause-quit">撤退回營地</button>

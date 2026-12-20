@@ -1,0 +1,9 @@
+<!doctype html><html><body style="margin:0;background:#000"><canvas id="c" width="1280" height="720"></canvas>
+<script type="module">
+import { buildArena, BG_MARGIN } from '/src/art/arena.ts';
+const t0=performance.now();
+const fr = buildArena({cx:320, cy:191, r:150});
+console.log('build ms', performance.now()-t0);
+const c = document.getElementById('c').getContext('2d'); c.imageSmoothingEnabled=false;
+c.drawImage(fr[0], BG_MARGIN, BG_MARGIN, 640, 360, 0, 0, 1280, 720);
+</script></body></html>
