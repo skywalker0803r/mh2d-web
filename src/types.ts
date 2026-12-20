@@ -67,10 +67,49 @@ export interface MonsterDef {
   }[];
 }
 
+export type ArmorSlot = 'head' | 'chest' | 'legs';
+
+export interface ArmorDef {
+  id: string;
+  name: string;
+  slot: ArmorSlot;
+  setId: string;
+  defense: number; // +0 時防禦
+  defensePerLevel: number; // 每強化 1 級增加的防禦
+  cost: Record<string, number>;
+}
+
+export interface SkillEffect {
+  maxHp: number; // 體力上限加值
+  iframeBonus: number; // 翻滾無敵時間加值（秒）
+  staminaMul: number; // 耐力回復倍率
+  weakMul: number; // 破綻倍率（取代 1.35）
+}
+
+export interface ArmorSetDef {
+  id: string;
+  name: string;
+  skillName: string;
+  bonus2?: Partial<SkillEffect>;
+  bonus3?: Partial<SkillEffect>;
+  upgradeMats: [string, string?, string?]; // 強化用：[常見, 中階, 稀有]
+  /** 獵人換色用的色票 */
+  palette: { helm: [string, string, string]; body: [string, string, string]; legs: [string, string]; boots: [string, string]; scarf: [string, string] };
+}
+
+/** 依裝備計算出的玩家數值 */
+export interface Loadout extends SkillEffect {
+  defense: number;
+  skills: string[]; // 啟動中的技能說明
+  sets: Record<ArmorSlot, string>; // 各部位的套裝 id（換色用）
+}
+
 export interface SaveData {
   unlockedRank: number;
   currentRank: number;
   selectedMonsterId: string;
+  ownedArmor: Record<string, number>; // 防具 id → 強化等級 0~5
+  equippedArmor: Record<ArmorSlot, string>;
   equippedWeaponId: string;
   ownedWeaponIds: string[];
   inventory: Record<string, number>;

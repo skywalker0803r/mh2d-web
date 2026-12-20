@@ -2,6 +2,8 @@
 import type { SaveData } from '../types';
 import { STARTER_WEAPON_ID, STARTER_WEAPON_IDS, WEAPONS } from '../data/weapons';
 import { MONSTERS, DEFAULT_MONSTER_ID } from '../data/monsters';
+import { ARMORS, STARTER_ARMOR, MAX_ARMOR_LEVEL, getArmor } from '../data/armor';
+import type { ArmorSlot } from '../types';
 import { MATERIALS } from '../data/materials';
 
 export const SAVE_KEY = 'mh2d-web.save.v1';
@@ -11,6 +13,8 @@ export function defaultSave(): SaveData {
     unlockedRank: 1,
     currentRank: 1,
     selectedMonsterId: DEFAULT_MONSTER_ID,
+    ownedArmor: Object.fromEntries(Object.values(STARTER_ARMOR).map((id) => [id, 0])),
+    equippedArmor: { ...STARTER_ARMOR },
     equippedWeaponId: STARTER_WEAPON_ID,
     ownedWeaponIds: [...STARTER_WEAPON_IDS],
     inventory: Object.fromEntries(Object.keys(MATERIALS).map((k) => [k, 0])),
@@ -46,7 +50,21 @@ export function sanitize(raw: unknown): SaveData {
   // 已解鎖才可選擇；否則回到預設魔物
   const mid = typeof r.selectedMonsterId === 'string' ? r.selectedMonsterId : DEFAULT_MONSTER_ID;
   const selectedMonsterId = MONSTERS[mid] && MONSTERS[mid].unlockRank <= unlockedRank ? mid : DEFAULT_MONSTER_ID;
-  return { unlockedRank, currentRank, selectedMonsterId, equippedWeaponId: equipped, ownedWeaponIds: ownedUnique, inventory };
+  // 防具：舊存檔自動補上鐵甲；等級限制在 0~5；裝備必須是已擁有且部位正確
+  const ownedArmor: Record<string, number> = Object.fromEntries(Object.values(STARTER_ARMOR).map((id) => [id, 0]));
+  if (r.ownedArmor && typeof r.ownedArmor === 'object') {
+    for (const [id, lv] of Object.entries(r.ownedArmor)) {
+      if (ARMORS.some((a) => a.id === id)) ownedArmor[id] = Math.min(MAX_ARMOR_LEVEL, int(lv, 0, 0));
+    }
+  }
+  const equippedArmor = { ...STARTER_ARMOR };
+  if (r.equippedArmor && typeof r.equippedArmor === 'object') {
+    for (const slot of ['head', 'chest', 'legs'] as ArmorSlot[]) {
+      const id = (r.equippedArmor as Record<string, unknown>)[slot];
+      if (typeof id === 'string' && id in ownedArmor && getArmor(id).slot === slot) equippedArmor[slot] = id;
+    }
+  }
+  return { unlockedRank, currentRank, selectedMonsterId, ownedArmor, equippedArmor, equippedWeaponId: equipped, ownedWeaponIds: ownedUnique, inventory };
 }
 
 export function loadSave(): SaveData {

@@ -1,7 +1,9 @@
 // 玩家狀態機、移動、蓄力大劍、翻滾無敵幀
-import type { PlayerState, Vec2, WeaponDef, HitTarget } from '../types';
+import type { PlayerState, Vec2, WeaponDef, HitTarget, Loadout } from '../types';
 import { Engine, ARENA, clampToArena, angleDiff, len, hexA } from './engine';
-import { getSprites, type Dir } from '../art/sprites';
+import { getSprites, getHunterSet, type Dir } from '../art/sprites';
+import { mitigate } from '../data/armor';
+import { BASE_EFFECT } from '../systems/armor';
 import { blit, ditherPattern, PX } from '../art/draw';
 import type { Input } from './input';
 
@@ -79,10 +81,14 @@ export class Player {
   private afterimageTimer = 0;
   dead = false;
   /** 用於自動化驗收的統計（dodgedHits 由魔物於每招結算時累加） */
-  stats = { hitsTaken: 0, dodgedHits: 0, damageTaken: 0 };
+  stats = { hitsTaken: 0, dodgedHits: 0, damageTaken: 0, lastRaw: 0, lastTaken: 0 };
 
-  constructor(public weapon: WeaponDef, x = ARENA.cx, y = ARENA.cy + 200) {
+  loadout: Loadout;
+
+  constructor(public weapon: WeaponDef, loadout?: Loadout, x = ARENA.cx, y = ARENA.cy + 200) {
     this.pos = { x, y };
+    this.loadout = loadout ?? { ...BASE_EFFECT, defense: 0, skills: [], sets: { head: 'iron', chest: 'iron', legs: 'iron' } };
+    this.maxHp = this.hp = PLAYER_TUNING.maxHp + this.loadout.maxHp;
   }
 
   get chargeLevel(): 1 | 2 | 3 {
@@ -120,7 +126,7 @@ export class Player {
     }
 
     if (this.state !== 'DODGE') {
-      this.stamina = Math.min(T.maxStamina, this.stamina + T.staminaRegen * dt);
+      this.stamina = Math.min(T.maxStamina, this.stamina + T.staminaRegen * this.loadout.staminaMul * dt);
     }
 
     const mv = input.moveVector();
@@ -133,7 +139,7 @@ export class Player {
       this.dodgeDir = { x: d.x, y: d.y };
       this.facing = Math.atan2(d.y, d.x);
       this.stamina -= T.dodgeStamina;
-      this.iframe = Math.max(this.iframe, T.iframeDur);
+      this.iframe = Math.max(this.iframe, T.iframeDur + this.loadout.iframeBonus);
       this.chargeTime = 0;
       this.setState('DODGE');
       engine.puff(this.pos.x, this.pos.y + 10, 5, 'rgba(200,200,210,0.5)', 60);
@@ -353,7 +359,7 @@ export class Player {
       }
       const exposed = t.isExposed();
       let dmg = w.baseDamage * mult;
-      if (exposed) dmg *= 1.35;
+      if (exposed) dmg *= this.loadout.weakMul;
       dmg = Math.round(dmg * (0.95 + Math.random() * 0.1));
       t.takeHit(dmg);
       hitAny = true;
@@ -373,10 +379,13 @@ export class Player {
     }
   }
 
-  /** 被魔物攻擊判定；回傳是否實際受傷 */
-  receiveHit(dmg: number, from: Vec2, engine: Engine, knockPower = 520): boolean {
+  /** 被魔物攻擊判定（rawDmg 為減傷前）；回傳是否實際受傷 */
+  receiveHit(rawDmg: number, from: Vec2, engine: Engine, knockPower = 520): boolean {
     if (this.dead) return false;
     if (this.invincible) return false;
+    const dmg = mitigate(rawDmg, this.loadout.defense);
+    this.stats.lastRaw = rawDmg;
+    this.stats.lastTaken = dmg;
     this.hp = Math.max(0, this.hp - dmg);
     this.stats.hitsTaken++;
     this.stats.damageTaken += dmg;
@@ -510,13 +519,14 @@ export class Player {
 
   draw(ctx: CanvasRenderingContext2D, time: number) {
     const S = getSprites();
+    const HS = getHunterSet(this.loadout.sets);
     const { x, y } = this.pos;
     if (this.state === 'MOVE') this.walkClock += 1 / 60;
     const feetY = y + 16;
 
     // i-frame 殘影（青色剪影）
     for (const a of this.afterimages) {
-      const img = S.hunterGhost[a.dir][a.frame];
+      const img = HS.ghost[a.dir][a.frame];
       blit(ctx, img, a.x, a.rot ? a.y + 4 : a.y + 16, { alpha: (a.life / 0.22) * 0.55, rot: a.rot || undefined, ay: a.rot ? 0.6 : 1 });
     }
 
@@ -542,7 +552,7 @@ export class Player {
 
     // 本體
     const jitter = this.state === 'CHARGE' && this.chargeLevel === 3 ? (Math.random() < 0.5 ? -PX : PX) : 0;
-    const set = this.hurtFlash > 0 ? S.hunterWhite : S.hunter;
+    const set = this.hurtFlash > 0 ? HS.white : HS.normal;
     const img = set[this.dir][this.walkFrame];
     const blink = this.invincible && this.state !== 'DODGE' && Math.floor(time * 20) % 2 === 0;
     if (this.state === 'DODGE') {

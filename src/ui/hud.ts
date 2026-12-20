@@ -1,12 +1,15 @@
 // 血條、耐力條、藥水數、營地 / 鍛造台 / 結算 / 暫停 Modal
-import type { SaveData, HuntResult, HitTarget, WeaponDef, WeaponType } from '../types';
+import type { SaveData, HuntResult, HitTarget, WeaponDef, WeaponType, ArmorSlot } from '../types';
 import type { Player } from '../core/player';
 import { PLAYER_TUNING } from '../core/player';
 import { MATERIALS, MATERIAL_ORDER } from '../data/materials';
 import { WEAPONS, WEAPON_TYPES, getWeapon, weaponTypeInfo } from '../data/weapons';
 import { MONSTERS, MONSTER_ORDER, getMonster, scaledMonsterStats, dropChance } from '../data/monsters';
 import { forgeStatus } from '../systems/crafting';
-import { getSprites, iconURL } from '../art/sprites';
+import { getSprites, iconURL, armorIcon } from '../art/sprites';
+import { ARMORS, ARMOR_SETS, ARMOR_SET_ORDER, MAX_ARMOR_LEVEL, armorDefense, getArmor, upgradeCost } from '../data/armor';
+import { armorStatus, computeLoadout, describeBonus } from '../systems/armor';
+import { hasMaterials } from '../systems/crafting';
 import { getMonsterArt } from '../art/monsters';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -20,6 +23,9 @@ export interface UiActions {
   closeForge(): void;
   craft(weaponId: string): void;
   equip(weaponId: string): void;
+  craftArmor(id: string): void;
+  upgradeArmor(id: string): void;
+  equipArmor(id: string): void;
   reset(): void;
   resultForge(): void;
   resultRetry(): void;
@@ -56,6 +62,17 @@ function monsterPic(id: string, px = 1, gray = false) {
   const cv = art.poses[gray ? 'dead' : 'idle'];
   return img(icon(`mon-${id}-${px}-${gray}`, () => iconURL(cv, px)), cv.width * px);
 }
+function armorPic(id: string, px = 3) {
+  const a = getArmor(id);
+  const cv = armorIcon(a.setId, a.slot);
+  return img(icon(`ar-${a.setId}-${a.slot}-${px}`, () => iconURL(cv, px)), cv.width * px, `title="${a.name}"`);
+}
+function costSpans(save: SaveData, cost: Record<string, number>, showLack = true) {
+  return Object.entries(cost).map(([id, n]) => {
+    const have = save.inventory[id] ?? 0;
+    return `<span class="${showLack && have < n ? 'lack' : ''}">${matIcon(id, 2)}${have}/${n}</span>`;
+  }).join('');
+}
 function matChip(id: string, n: number | string, extra = '') {
   const m = MATERIALS[id];
   return `<div class="mat inset" ${extra}>${matIcon(id)}<span class="nm">${m.name}</span><span class="n outline-sm">${n}</span></div>`;
@@ -69,7 +86,8 @@ export class Hud {
   private banner = $('banner');
   private bannerTimer = 0;
   private lastSave: SaveData | null = null;
-  private forgeTab: WeaponType = 'greatsword';
+  private forgeTab: WeaponType | 'armor' = 'greatsword';
+  private armorSet = 'iron';
 
   constructor(private act: UiActions) {
     const S = getSprites();
@@ -100,14 +118,21 @@ export class Hud {
     $('forge-tabs').addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest('button[data-tab]') as HTMLElement | null;
       if (!b) return;
-      this.forgeTab = b.dataset.tab as WeaponType;
+      this.forgeTab = b.dataset.tab as WeaponType | 'armor';
       if (this.lastSave) this.renderForge(this.lastSave);
     });
     $('forge-list').addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest('button[data-act]') as HTMLElement | null;
       if (!b) return;
-      if (b.dataset.act === 'craft') this.act.craft(b.dataset.id!);
-      else this.act.equip(b.dataset.id!);
+      const id = b.dataset.id!;
+      switch (b.dataset.act) {
+        case 'craft': this.act.craft(id); break;
+        case 'equip': this.act.equip(id); break;
+        case 'acraft': this.act.craftArmor(id); break;
+        case 'aequip': this.act.equipArmor(id); break;
+        case 'aup': this.act.upgradeArmor(id); break;
+        case 'aset': this.armorSet = id; if (this.lastSave) this.renderForge(this.lastSave); break;
+      }
     });
   }
 
@@ -157,6 +182,13 @@ export class Hud {
     $('camp-weapon').textContent = w.name;
     $('camp-weapon-dmg').textContent = `${weaponTypeInfo(w.type).name}　${this.weaponStatLine(w)}`;
     $('camp-inv').innerHTML = MATERIAL_ORDER.map((id) => matMini(id, save.inventory[id] ?? 0)).join('');
+    const lo = computeLoadout(save);
+    $('camp-armor').innerHTML = (['head', 'chest', 'legs'] as ArmorSlot[]).map((slot) => {
+      const id = save.equippedArmor[slot];
+      const lv = save.ownedArmor[id] ?? 0;
+      return `<span class="arm">${armorPic(id, 2)}<span>${lv ? `+${lv}` : ''}</span></span>`;
+    }).join('') + `<span class="def">防禦 <b>${lo.defense}</b>　體力 <b>${PLAYER_TUNING.maxHp + lo.maxHp}</b></span>`;
+    $('camp-skills').textContent = lo.skills.length ? `技能：${lo.skills.join('、')}` : '技能：無（同套穿 2 件以上觸發）';
   }
 
   private weaponStatLine(w: WeaponDef) {
@@ -173,7 +205,15 @@ export class Hud {
       const total = WEAPONS.filter((w) => w.type === t.type).length;
       const eq = getWeapon(save.equippedWeaponId).type === t.type ? ' ●' : '';
       return `<button data-tab="${t.type}" class="${this.forgeTab === t.type ? 'sel' : ''}">${t.name} ${owned}/${total}${eq}</button>`;
-    }).join('');
+    }).join('') + `<button data-tab="armor" class="${this.forgeTab === 'armor' ? 'sel' : ''}">防具 ${Object.keys(save.ownedArmor).length}/${ARMORS.length}</button>`;
+    const m = $('forge-msg');
+    m.textContent = msg;
+    m.style.color = msgColor;
+    $('forge-list').classList.toggle('armor', this.forgeTab === 'armor');
+    if (this.forgeTab === 'armor') {
+      $('forge-list').innerHTML = this.armorPage(save);
+      return;
+    }
     $('forge-list').innerHTML = WEAPONS.filter((w) => w.type === this.forgeTab).map((w) => {
       const st = forgeStatus(save, w);
       const equipped = save.equippedWeaponId === w.id;
@@ -208,9 +248,46 @@ export class Hud {
         ${btn}
       </div>`;
     }).join('');
-    const m = $('forge-msg');
-    m.textContent = msg;
-    m.style.color = msgColor;
+  }
+
+  private armorPage(save: SaveData): string {
+    const lo = computeLoadout(save);
+    const sets = ARMOR_SET_ORDER.map((sid) => {
+      const owned = ARMORS.filter((a) => a.setId === sid && a.id in save.ownedArmor).length;
+      return `<button data-act="aset" data-id="${sid}" class="${this.armorSet === sid ? 'sel' : ''}">${ARMOR_SETS[sid].name} ${owned}/3</button>`;
+    }).join('');
+    const set = ARMOR_SETS[this.armorSet];
+    const skill = set.bonus2 || set.bonus3
+      ? `「${set.skillName}」 2件：${describeBonus(set.bonus2)}　3件：${describeBonus(set.bonus3)}`
+      : '初始防具，無套裝技能';
+    const cards = ARMORS.filter((a) => a.setId === this.armorSet).map((a) => {
+      const st = armorStatus(save, a);
+      const lv = save.ownedArmor[a.id] ?? 0;
+      const equipped = save.equippedArmor[a.slot] === a.id;
+      let body = '';
+      if (st === 'OWNED') {
+        const up = lv < MAX_ARMOR_LEVEL;
+        const cost = up ? upgradeCost(a, lv) : {};
+        const can = up && hasMaterials(save, cost);
+        body = `<div class="dmg">防禦 <b>${armorDefense(a, lv)}</b>${up ? ` → ${armorDefense(a, lv + 1)}` : '（最高）'}</div>
+          <div class="cost">${up ? costSpans(save, cost) : ''}</div>
+          <div class="btns">${equipped ? '<button disabled>裝備中</button>' : `<button data-act="aequip" data-id="${a.id}">裝備</button>`}
+          <button class="${can ? 'gold' : ''}" data-act="aup" data-id="${a.id}" ${can ? '' : 'disabled'}>${up ? `強化 +${lv + 1}` : 'MAX'}</button></div>`;
+      } else {
+        const can = st === 'CRAFTABLE';
+        body = `<div class="dmg">防禦 <b>${armorDefense(a, 0)}</b></div>
+          <div class="cost">${costSpans(save, a.cost)}</div>
+          <div class="btns"><button class="${can ? 'primary' : ''}" data-act="acraft" data-id="${a.id}" ${can ? '' : 'disabled'}>${can ? '鍛造並裝備' : '素材不足'}</button></div>`;
+      }
+      return `<div class="acard inset ${equipped ? 'equipped' : ''}">
+        <div class="top">${armorPic(a.id, 3)}<span class="wn">${a.name}${lv ? ` <span style="color:var(--gold)">+${lv}</span>` : ''}</span></div>
+        ${body}
+      </div>`;
+    }).join('');
+    return `<div class="aset-row">${sets}</div>
+      <div class="askill">${skill}</div>
+      <div class="acards">${cards}</div>
+      <div class="asum">目前：防禦 <b>${lo.defense}</b>　體力 <b>${PLAYER_TUNING.maxHp + lo.maxHp}</b>　${lo.skills.length ? lo.skills.join('、') : '無套裝技能'}</div>`;
   }
 
   // ── 狩獵 HUD ──

@@ -11,6 +11,8 @@ import { Monster, TrainingDummy } from './core/monster';
 import { Hud } from './ui/hud';
 import { loadSave, writeSave, resetSave } from './systems/save';
 import { craftWeapon, equipWeapon, addMaterials } from './systems/crafting';
+import { craftArmor, upgradeArmor, equipArmor, computeLoadout } from './systems/armor';
+import { getArmor } from './data/armor';
 import { getWeapon } from './data/weapons';
 import { MONSTERS, getMonster, rollDrops } from './data/monsters';
 
@@ -64,6 +66,9 @@ class Game {
       closeForge: () => this.toCamp(),
       craft: (id) => this.craft(id),
       equip: (id) => this.equip(id),
+      craftArmor: (id) => this.armorAction('craft', id),
+      upgradeArmor: (id) => this.armorAction('upgrade', id),
+      equipArmor: (id) => this.armorAction('equip', id),
       reset: () => {
         this.save = resetSave();
         this.toCamp();
@@ -155,6 +160,25 @@ class Game {
     this.hud.renderForge(this.save, `已裝備：${getWeapon(id).name}`);
   }
 
+  armorAction(kind: 'craft' | 'upgrade' | 'equip', id: string) {
+    const a = getArmor(id);
+    if (kind === 'equip') {
+      this.save = equipArmor(this.save, id);
+      this.persist();
+      this.hud.renderForge(this.save, `已裝備：${a.name}`);
+      return;
+    }
+    const r = kind === 'craft' ? craftArmor(this.save, id) : upgradeArmor(this.save, id);
+    if (r.ok) {
+      this.save = r.save;
+      this.persist();
+      const lv = this.save.ownedArmor[id];
+      this.hud.renderForge(this.save, kind === 'craft' ? `鍛造完成：${a.name}（已自動裝備）` : `強化完成：${a.name} +${lv}`);
+    } else {
+      this.hud.renderForge(this.save, r.reason ?? '無法完成', '#ff8080');
+    }
+  }
+
   private beginHuntCommon(target: HitTarget, rank: number | null) {
     this.phase = 'HUNT';
     this.paused = false;
@@ -174,7 +198,7 @@ class Game {
       this.save = { ...this.save, currentRank: rank };
       this.persist();
     }
-    const player = new Player(getWeapon(this.save.equippedWeaponId));
+    const player = new Player(getWeapon(this.save.equippedWeaponId), computeLoadout(this.save));
     const monster = new Monster(getMonster(this.save.selectedMonsterId), rank);
     this.hunt = { player, monster, dummy: null, rank, training: false, time: 0, ending: null, result: null };
     this.beginHuntCommon(monster, rank);
@@ -182,7 +206,7 @@ class Game {
   }
 
   startTraining() {
-    const player = new Player(getWeapon(this.save.equippedWeaponId));
+    const player = new Player(getWeapon(this.save.equippedWeaponId), computeLoadout(this.save));
     const dummy = new TrainingDummy();
     this.hunt = { player, monster: null, dummy, rank: 0, training: true, time: 0, ending: null, result: null };
     this.beginHuntCommon(dummy, null);

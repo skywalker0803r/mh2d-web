@@ -1,12 +1,14 @@
 // 所有角色 / 魔物 / 道具 / 圖示的像素圖（全部程式產生，無外部圖檔）
 import { PixelCanvas, ramp, light, silhouette } from './pixel';
+import { ARMOR_SETS } from '../data/armor';
+import type { ArmorSlot } from '../types';
 
 export const OUTLINE = '#1a1222';
 
 // ───────────────────────── 獵人 ─────────────────────────
 const HUNTER_PAL: Record<string, string> = {
   k: OUTLINE,
-  h: '#2c4670', H: '#4a74ad', L: '#9cc4ee', // 頭盔
+  h: '#3c4152', H: '#7a8294', L: '#c9d0dc', // 頭盔（鐵）
   S: '#f2c194', s: '#c2825c', // 皮膚
   R: '#d8463f', r: '#8c2232', // 圍巾
   a: '#3c4152', A: '#6b7488', W: '#b7c0cf', // 鎧甲
@@ -130,8 +132,103 @@ const LEGS_SIDE = [
 
 export type Dir = 'down' | 'up' | 'right' | 'left';
 
-function buildHunter(top: string[], legs: string[]) {
-  return PixelCanvas.fromGrid([...top, ...legs], HUNTER_PAL);
+function buildHunter(top: string[], legs: string[], pal: Record<string, string> = HUNTER_PAL) {
+  return PixelCanvas.fromGrid([...top, ...legs], pal);
+}
+
+/** 依頭 / 身 / 腳的套裝換色後的獵人圖（快取） */
+export interface HunterSet {
+  normal: Record<Dir, HTMLCanvasElement[]>;
+  white: Record<Dir, HTMLCanvasElement[]>;
+  ghost: Record<Dir, HTMLCanvasElement[]>;
+}
+const hunterCache = new Map<string, HunterSet>();
+export function getHunterSet(sets: Record<ArmorSlot, string>): HunterSet {
+  const key = `${sets.head}|${sets.chest}|${sets.legs}`;
+  let hs = hunterCache.get(key);
+  if (hs) return hs;
+  const h = ARMOR_SETS[sets.head]?.palette ?? ARMOR_SETS.iron.palette;
+  const c = ARMOR_SETS[sets.chest]?.palette ?? ARMOR_SETS.iron.palette;
+  const l = ARMOR_SETS[sets.legs]?.palette ?? ARMOR_SETS.iron.palette;
+  const pal: Record<string, string> = {
+    ...HUNTER_PAL,
+    h: h.helm[0], H: h.helm[1], L: h.helm[2],
+    a: c.body[0], A: c.body[1], W: c.body[2], r: c.scarf[0], R: c.scarf[1],
+    p: l.legs[0], P: l.legs[1], o: l.boots[0], O: l.boots[1],
+  };
+  const mk = (top: string[], legs: string[][]) => legs.map((lg) => buildHunter(top, lg, pal).toCanvas());
+  const right = mk(H_SIDE, LEGS_SIDE);
+  const normal: Record<Dir, HTMLCanvasElement[]> = { down: mk(H_DOWN, LEGS_FRONT), up: mk(H_UP, LEGS_FRONT), right, left: right.map(flipX) };
+  const tint = (col: string) => Object.fromEntries(Object.entries(normal).map(([k, arr]) => [k, arr.map((cv) => silhouette(cv, col))])) as Record<Dir, HTMLCanvasElement[]>;
+  hs = { normal, white: tint('#ffffff'), ghost: tint('#7fd3ff') };
+  hunterCache.set(key, hs);
+  return hs;
+}
+function flipX(cv: HTMLCanvasElement) {
+  const o = document.createElement('canvas');
+  o.width = cv.width; o.height = cv.height;
+  const c = o.getContext('2d')!;
+  c.translate(cv.width, 0); c.scale(-1, 1); c.drawImage(cv, 0, 0);
+  return o;
+}
+
+// ───────────────────────── 防具圖示 14×14 ─────────────────────────
+const ARMOR_ICON: Record<ArmorSlot, string[]> = {
+  head: [
+    '..............',
+    '....kkkkkk....',
+    '...kHLLLLHk...',
+    '..kHHLLLLHHk..',
+    '..kHHHHHHHHk..',
+    '.khHHHHHHHHhk.',
+    '.khhhhhhhhhhk.',
+    '.khkkkkkkkkhk.',
+    '.khk......khk.',
+    '.khk......khk.',
+    '..kk......kk..',
+    '..............',
+  ],
+  chest: [
+    '..............',
+    '.kkkk....kkkk.',
+    'kWWAkkkkkkAWWk',
+    'kAAAkRRRRkAAAk',
+    'kaAAAAWWAAAAak',
+    '.kaAAAWWAAAak.',
+    '..kaAAAAAAak..',
+    '..kaAAAAAAak..',
+    '..kaaAAAAaak..',
+    '..kkBBggBBkk..',
+    '...kkkkkkkk...',
+    '..............',
+  ],
+  legs: [
+    '..kkkkkkkkkk..',
+    '..kBBBggBBBk..',
+    '..kpPPPPPPpk..',
+    '..kpPPkkPPpk..',
+    '..kpPPkkPPpk..',
+    '..kpPPkkPPpk..',
+    '..kpPPkkPPpk..',
+    '..kpPPkkPPpk..',
+    '.kOOOOkkOOOOk.',
+    '.koooOkkoooOk.',
+    'kooooOkkooooOk',
+    'kkkkkkkkkkkkkk',
+  ],
+};
+const armorIconCache = new Map<string, HTMLCanvasElement>();
+export function armorIcon(setId: string, slot: ArmorSlot): HTMLCanvasElement {
+  const key = `${setId}-${slot}`;
+  let cv = armorIconCache.get(key);
+  if (cv) return cv;
+  const p = (ARMOR_SETS[setId] ?? ARMOR_SETS.iron).palette;
+  cv = PixelCanvas.fromGrid(ARMOR_ICON[slot], {
+    k: OUTLINE, h: p.helm[0], H: p.helm[1], L: p.helm[2], a: p.body[0], A: p.body[1], W: p.body[2],
+    R: p.scarf[1], B: '#8c5b31', g: '#e6b63d', p: p.legs[0], P: p.legs[1], o: p.boots[0], O: p.boots[1],
+  }).toCanvas();
+  armorIconCache.set(key, cv);
+  return cv;
 }
 
 // ───────────────────────── 大劍 ─────────────────────────

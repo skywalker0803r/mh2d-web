@@ -88,7 +88,7 @@
     .mat .n { display: block; font-size: 36px; line-height: 1; margin-top: 2px; }
     .mat .nm { display: block; color: var(--muted); }
     .equip { display: flex; gap: 12px; align-items: center; }
-    .equip .nm { font-size: 36px; }
+    .equip .nm { font-size: 36px; line-height: 1.1; }
     .equip .dmg { color: var(--muted); }
     .actions { display: flex; flex-direction: column; gap: 10px; }
     .actions .primary { font-size: 36px; padding: 10px; }
@@ -107,6 +107,24 @@
     .mon-btn:disabled img { opacity: .5; }
     .drop-row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
     .tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+    .armor-row { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+    .armor-row .arm { display: inline-flex; align-items: center; gap: 2px; color: var(--gold); }
+    .armor-row .def { margin-left: auto; color: var(--muted); }
+    .armor-row .def b, .asum b { color: var(--text); font-weight: normal; }
+    .skills { color: var(--ok); }
+    #forge-list.armor { display: block; }
+    .aset-row { display: flex; gap: 6px; margin-bottom: 8px; }
+    .aset-row button.sel { background: #b8901f; box-shadow: inset -4px -4px 0 #6b5513, inset 4px 4px 0 #ffe07a; }
+    .askill { color: var(--ok); margin-bottom: 8px; }
+    .acards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .acard { padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; }
+    .acard.equipped { background: #3a2e1a; box-shadow: inset 4px 4px 0 #b8901f, inset -4px -4px 0 #6b5513; }
+    .acard .top { display: flex; align-items: center; gap: 8px; }
+    .acard .dmg { color: var(--muted); }
+    .acard .dmg b { color: var(--text); font-weight: normal; }
+    .acard .btns { display: flex; gap: 6px; margin-top: 4px; }
+    .acard .btns button { flex: 1; padding: 2px 6px 4px; }
+    .asum { margin-top: 10px; color: var(--muted); }
     .tabs button.sel { background: #c2410c; box-shadow: inset -4px -4px 0 #7a1e10, inset 4px 4px 0 var(--lava2); }
     #forge .panel { width: 1100px; padding: 16px 22px; }
     .forge-head { display: flex; justify-content: space-between; align-items: center; gap: 20px; margin-bottom: 12px; }
@@ -197,6 +215,8 @@
           <div class="card inset">
             <h3>目前裝備</h3>
             <div class="equip"><span id="camp-weapon-icon"></span><div><div class="nm" id="camp-weapon"></div><div class="dmg" id="camp-weapon-dmg"></div></div></div>
+            <div class="armor-row" id="camp-armor"></div>
+            <div class="skills" id="camp-skills"></div>
           </div>
           <div class="card inset">
             <h3>素材箱</h3>
