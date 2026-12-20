@@ -14,6 +14,12 @@ npm run preview    # 預覽打包結果
 
 需要 Node.js 18 以上。
 
+## 線上遊玩
+
+https://skywalker0803r.github.io/mh2d-web/
+
+每次 push 到 `main`，GitHub Actions（`.github/workflows/deploy.yml`）會自動打包並部署到 GitHub Pages。
+
 ## 操作
 
 | 按鍵 | 動作 |
