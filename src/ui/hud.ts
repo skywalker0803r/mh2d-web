@@ -10,6 +10,8 @@ import { getSprites, iconURL, armorIcon } from '../art/sprites';
 import { ARMORS, ARMOR_SETS, ARMOR_SET_ORDER, MAX_ARMOR_LEVEL, armorDefense, getArmor, upgradeCost } from '../data/armor';
 import { armorStatus, computeLoadout, describeBonus } from '../systems/armor';
 import { hasMaterials } from '../systems/crafting';
+import { audio } from '../audio/audio';
+import { sfx } from '../audio/sfx';
 import { getMonsterArt } from '../art/monsters';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -107,6 +109,21 @@ export class Hud {
     $('res-next').onclick = () => this.act.resultNext();
     $('pause-resume').onclick = () => this.act.resume();
     $('pause-quit').onclick = () => this.act.quit();
+    // 音量設定
+    $('btn-audio').onclick = () => this.openSettings();
+    $('pause-audio').onclick = () => this.openSettings();
+    $('vol-close').onclick = () => this.show('settings', false);
+    $('vol-mute').onclick = () => { audio.setSettings({ muted: !audio.settings.muted }); this.renderSettings(); };
+    for (const k of ['master', 'sfx', 'music'] as const) {
+      const el = $<HTMLInputElement>(`vol-${k}`);
+      el.addEventListener('input', () => { audio.setSettings({ [k]: Number(el.value) / 100 }); this.renderSettings(); });
+      el.addEventListener('change', () => { if (k === 'sfx' || k === 'master') sfx.hit(2, false, 'greatsword'); });
+    }
+    // 所有一般按鈕的點擊音（觸控按鈕除外）
+    document.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest('button');
+      if (b && !b.classList.contains('tbtn') && !b.disabled) sfx.click();
+    }, true);
     $('rank-list').addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest('button[data-rank]') as HTMLElement | null;
       if (b) this.act.setRank(Number(b.dataset.rank));
@@ -136,11 +153,27 @@ export class Hud {
     });
   }
 
-  show(id: 'camp' | 'forge' | 'result' | 'pause' | 'hud', on: boolean) {
+  openSettings() {
+    audio.unlock();
+    this.renderSettings();
+    this.show('settings', true);
+  }
+  renderSettings() {
+    const st = audio.settings;
+    for (const k of ['master', 'sfx', 'music'] as const) {
+      const v = Math.round(st[k] * 100);
+      $<HTMLInputElement>(`vol-${k}`).value = String(v);
+      $(`vol-${k}-v`).textContent = `${v}`;
+    }
+    $('vol-mute').textContent = `靜音：${st.muted ? '開' : '關'}`;
+    $('vol-mute').classList.toggle('gold', st.muted);
+  }
+
+  show(id: 'camp' | 'forge' | 'result' | 'pause' | 'hud' | 'settings', on: boolean) {
     $(id).classList.toggle('hidden', !on);
   }
   hideAllScreens() {
-    for (const id of ['camp', 'forge', 'result', 'pause'] as const) this.show(id, false);
+    for (const id of ['camp', 'forge', 'result', 'pause', 'settings'] as const) this.show(id, false);
   }
 
   // ── 營地 ──

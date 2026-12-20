@@ -7,6 +7,9 @@ import { PX } from './art/draw';
 import { Engine, VIEW_W, VIEW_H, ARENA } from './core/engine';
 import { Input } from './core/input';
 import { TouchControls } from './core/touch';
+import { audio } from './audio/audio';
+import { sfx } from './audio/sfx';
+import { music } from './audio/music';
 import { Player } from './core/player';
 import { Monster, TrainingDummy } from './core/monster';
 import { Hud } from './ui/hud';
@@ -153,7 +156,16 @@ class Game {
   }
 
   // ── 流程 ──
+  /** 離開戰鬥時收掉所有持續音 */
+  private silenceHunt() {
+    sfx.humStop();
+    this.hunt?.monster?.silence();
+  }
+
   toCamp() {
+    this.silenceHunt();
+    audio.setDuck(1);
+    music.play('camp');
     this.phase = 'CAMP';
     this.paused = false;
     this.hunt = null;
@@ -183,6 +195,9 @@ class Game {
   }
 
   openForge(msg = '', color?: string) {
+    this.silenceHunt();
+    audio.setDuck(1);
+    music.play('camp');
     this.phase = 'CAMP';
     this.hunt = null;
     this.engine.reset();
@@ -199,6 +214,7 @@ class Game {
       this.save = r.save;
       this.persist();
       this.hud.renderForge(this.save, `鍛造完成：${getWeapon(id).name}（已自動裝備）`);
+      sfx.forge();
     } else {
       this.hud.renderForge(this.save, r.reason ?? '無法鍛造', '#ff8080');
     }
@@ -224,6 +240,7 @@ class Game {
       this.persist();
       const lv = this.save.ownedArmor[id];
       this.hud.renderForge(this.save, kind === 'craft' ? `鍛造完成：${a.name}（已自動裝備）` : `強化完成：${a.name} +${lv}`);
+      sfx.forge();
     } else {
       this.hud.renderForge(this.save, r.reason ?? '無法完成', '#ff8080');
     }
@@ -244,6 +261,11 @@ class Game {
     this.canvas.focus();
   }
 
+  /** 戰鬥音樂：140 BPM，每升 1 Rank +3，上限 180 */
+  static battleBpm(rank: number) {
+    return Math.min(180, 140 + 3 * (rank - 1));
+  }
+
   startHunt(rank: number) {
     rank = Math.max(1, Math.min(this.save.unlockedRank, rank));
     if (this.save.currentRank !== rank) {
@@ -255,6 +277,7 @@ class Game {
     this.hunt = { player, monster, dummy: null, rank, training: false, time: 0, ending: null, result: null };
     this.beginHuntCommon(monster, rank);
     this.hud.flashBanner(`${monster.name}　Rank ${rank}`, '#ffb347', 1300);
+    music.play('battle', Game.battleBpm(rank));
   }
 
   startTraining() {
@@ -263,12 +286,15 @@ class Game {
     this.hunt = { player, monster: null, dummy, rank: 0, training: true, time: 0, ending: null, result: null };
     this.beginHuntCommon(dummy, null);
     this.hud.flashBanner('木樁訓練場', '#e7ebf1', 1100);
+    music.play('battle', 120);
   }
 
   setPaused(p: boolean) {
     if (this.phase !== 'HUNT') return;
     this.paused = p;
     this.touch.show(!p);
+    audio.setDuck(p ? 0.3 : 1);
+    if (p) { sfx.humStop(); }
     this.hud.show('pause', p);
     const quit = document.getElementById('pause-quit')!;
     quit.textContent = this.hunt?.training ? '返回營地' : '撤退回營地';
@@ -314,6 +340,12 @@ class Game {
     this.input.enabled = false;
     this.hud.hideBanner();
     this.hud.renderResult(h.result!, this.save.unlockedRank);
+    this.silenceHunt();
+    audio.setDuck(1);
+    music.stop();
+    if (h.result!.victory) sfx.victory(); else sfx.retreat();
+    if (h.result!.newlyUnlockedRank) sfx.unlock();
+    setTimeout(() => { if (this.phase === 'RESULT') music.play('camp'); }, 2200);
     this.hud.show('result', true);
   }
 
@@ -349,6 +381,8 @@ class Game {
       if (monster && monster.hp <= 0) {
         h.ending = { victory: true, timer: 1.8 };
         this.finishHunt(true);
+        sfx.humStop();
+        sfx.death(monster.def.id);
         this.engine.hitstop(160);
         this.engine.shake(16, 0.5);
         this.engine.sparks(monster.pos.x, monster.pos.y, 0, 30);
@@ -357,6 +391,7 @@ class Game {
       } else if (player.dead) {
         h.ending = { victory: false, timer: 1.8 };
         this.finishHunt(false);
+        this.silenceHunt();
         this.hud.flashBanner('力盡…撤退', '#c9d1dc', 1700);
       }
     }

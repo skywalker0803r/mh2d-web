@@ -77,9 +77,11 @@ export class Engine {
     this.rings = [];
   }
 
+  lastHitstopAt = 0;
   hitstop(ms: number) {
     this.hitstopMs = Math.max(this.hitstopMs, ms);
     this.lastHitstopMs = ms;
+    this.lastHitstopAt = performance.now();
   }
   get frozen() {
     return this.hitstopMs > 0;

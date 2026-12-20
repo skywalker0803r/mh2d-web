@@ -216,6 +216,11 @@
     html.narrow .forge-head { flex-direction: column; align-items: flex-start; }
     html.narrow .forge-head .inv { justify-content: flex-start; }
     .fs-btn { margin-top: calc(4 * var(--p)); }
+    #settings { z-index: 6; }
+    #settings .panel { width: calc(560 * var(--p)); }
+    .vol-row { display: grid; grid-template-columns: calc(110 * var(--p)) 1fr calc(70 * var(--p)); align-items: center; gap: calc(12 * var(--p)); margin: calc(10 * var(--p)) 0; }
+    .vol-row b { font-weight: normal; text-align: right; color: var(--gold); }
+    .vol-row input { width: 100%; height: max(calc(28 * var(--p)), 28px); accent-color: var(--lava); touch-action: none; }
   </style>
 </head>
 <body>
@@ -284,6 +289,7 @@
               <button id="btn-training">木樁訓練場</button>
             </div>
             <div class="row" style="justify-content:space-between;align-items:center">
+              <button id="btn-audio">音量</button>
               <button class="fs-btn hidden" id="btn-fullscreen">全螢幕</button>
               <button class="danger-link" id="btn-reset">重置存檔</button>
             </div>
@@ -326,8 +332,23 @@
         <h2 class="outline-text">暫停</h2>
         <div class="actions">
           <button class="primary" id="pause-resume">繼續</button>
+          <button id="pause-audio">音量設定</button>
           <button id="pause-quit">撤退回營地</button>
         </div>
+      </div>
+    </div>
+
+    <div id="settings" class="screen hidden">
+      <div class="panel frame">
+        <h2 class="outline-text">音量</h2>
+        <div class="vol-row"><span>主音量</span><input type="range" min="0" max="100" id="vol-master"><b id="vol-master-v"></b></div>
+        <div class="vol-row"><span>音效</span><input type="range" min="0" max="100" id="vol-sfx"><b id="vol-sfx-v"></b></div>
+        <div class="vol-row"><span>音樂</span><input type="range" min="0" max="100" id="vol-music"><b id="vol-music-v"></b></div>
+        <div class="actions" style="margin-top:calc(12 * var(--p))">
+          <button id="vol-mute">靜音：關</button>
+          <button class="primary" id="vol-close">完成</button>
+        </div>
+        <div class="sub" id="vol-hint" style="margin:calc(8 * var(--p)) 0 0">第一次點擊畫面後才會出聲（瀏覽器規定）</div>
       </div>
     </div>
 

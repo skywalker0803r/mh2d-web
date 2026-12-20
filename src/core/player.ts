@@ -4,6 +4,7 @@ import { Engine, ARENA, clampToArena, angleDiff, len, hexA } from './engine';
 import { getSprites, getHunterSet, type Dir } from '../art/sprites';
 import { mitigate } from '../data/armor';
 import { BASE_EFFECT } from '../systems/armor';
+import { sfx } from '../audio/sfx';
 import { blit, ditherPattern, PX } from '../art/draw';
 import type { Input } from './input';
 
@@ -99,6 +100,7 @@ export class Player {
   get invincible() { return this.iframe > 0; }
 
   private setState(s: PlayerState) {
+    if (this.state === 'CHARGE' && s !== 'CHARGE') sfx.humStop();
     this.state = s;
     this.stateTime = 0;
   }
@@ -150,6 +152,7 @@ export class Player {
       this.iframe = Math.max(this.iframe, T.iframeDur + this.loadout.iframeBonus);
       this.chargeTime = 0;
       this.setState('DODGE');
+      sfx.dodge();
       engine.puff(this.pos.x, this.pos.y + 10, 5, 'rgba(200,200,210,0.5)', 60);
     }
 
@@ -162,8 +165,10 @@ export class Player {
         engine.puff(this.pos.x, this.pos.y, 14, '#6dff9a', 70);
         engine.label(this.pos.x, this.pos.y - 34, `+${heal}`, '#6dff9a');
         this.setState('HEAL');
+        sfx.potion();
       } else if (this.potions <= 0) {
         engine.label(this.pos.x, this.pos.y - 34, '沒有藥水了', '#aab');
+        sfx.denied();
       }
     }
 
@@ -196,6 +201,7 @@ export class Player {
         this.chargeTime += dt;
         const lvl = this.chargeLevel;
         if (lvl !== prev) {
+          sfx.chargeLevel(lvl);
           engine.ring(this.pos.x, this.pos.y, 18, lvl === 3 ? 70 : 50, lvl === 3 ? '#ff4040' : '#ffd23f', 0.3);
         }
         const csp = type === 'hammer' ? T.speed * HAMMER_TUNING.chargeMoveMul : T.chargeMoveSpeed;
@@ -355,6 +361,9 @@ export class Player {
     }
 
     let hitAny = false;
+    let weakHit = false;
+    const lvlForSound = type === 'dual' ? (this.comboStep === 3 ? 2 : 1) : this.swingLevel;
+    sfx.swing(type, type === 'dual' ? this.comboStep : this.swingLevel);
     for (const t of targets) {
       if (t.hp <= 0) continue;
       const dx = t.pos.x - x;
@@ -370,6 +379,7 @@ export class Player {
         if (arc < Math.PI * 2 && Math.abs(angleDiff(a, this.facing)) > arc / 2 + extra) continue;
       }
       const exposed = t.isExposed();
+      if (exposed) weakHit = true;
       let dmg = w.baseDamage * mult;
       if (exposed) dmg *= this.loadout.weakMul;
       dmg = Math.round(dmg * (0.95 + Math.random() * 0.1));
@@ -381,13 +391,17 @@ export class Player {
       if (exposed) engine.label(hx, hy - t.radius * 0.5 - 52, '弱點！', '#ffd23f');
       engine.sparks(hx, hy, a, 8 + Math.floor(Math.random() * 7));
       if (stun && t.addStun?.(stun)) {
+        sfx.stun();
         engine.label(t.pos.x, Math.max(t.pos.y - t.radius - 80, 150), '暈眩！', '#ffe14a', true);
         engine.ring(t.pos.x, t.pos.y, 10, 90, '#ffe14a', 0.4);
       }
     }
     if (hitAny) {
+      // 頓幀、震動、命中音效在同一個遊戲步驟觸發
       engine.hitstop(hitstop);
       engine.shake(shake);
+      sfx.hit(lvlForSound, heavy, type);
+      if (weakHit) sfx.weak();
     }
   }
 
@@ -412,11 +426,13 @@ export class Player {
     this.chargeTime = 0;
     if (this.state === 'CHARGE' || this.state === 'ATTACK' || this.state === 'HEAL') this.setState('IDLE');
     engine.label(this.pos.x, this.pos.y - 30, `-${dmg}`, '#ff6b6b');
+    sfx.hurt();
     engine.shake(9);
     engine.hitstop(50);
     engine.sparks(this.pos.x, this.pos.y, Math.atan2(dy, dx), 10, ['#ff4d4d', '#ff9090']);
     if (this.hp <= 0) {
       this.dead = true;
+      sfx.humStop();
       this.state = 'IDLE';
     }
     return true;

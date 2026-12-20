@@ -6,6 +6,7 @@ import { getMonsterArt } from '../art/monsters';
 import { blit, ditherPattern, pixelText, PX } from '../art/draw';
 import type { Player } from './player';
 import { scaledMonsterStats } from '../data/monsters';
+import { sfx } from '../audio/sfx';
 
 export const MONSTER_TUNING = {
   introIdle: 1.2,
@@ -47,6 +48,7 @@ export class Monster implements HitTarget {
   private flash = 0;
   private recoverDur = MONSTER_TUNING.recoverDur;
   stunned = false;
+  private teleSound: { stop(f?: number): void } | null = null;
   stun = 0;
   stunMax = MONSTER_TUNING.stunBase;
   /** 驗收統計 */
@@ -70,7 +72,10 @@ export class Monster implements HitTarget {
   takeHit(dmg: number) {
     this.hp = Math.max(0, this.hp - dmg);
     this.flash = 0.08; // 受擊閃白 80ms
+    if (this.hp <= 0) { this.teleSound?.stop(); this.teleSound = null; }
   }
+  /** 離開狩獵時收掉持續音 */
+  silence() { this.teleSound?.stop(0.02); this.teleSound = null; }
 
   /** 大錘暈眩：達門檻時回傳 true */
   addStun(v: number): boolean {
@@ -82,6 +87,8 @@ export class Monster implements HitTarget {
     this.stunned = true;
     this.stats.stuns++;
     this.recoverDur = MONSTER_TUNING.stunDur;
+    this.teleSound?.stop();
+    this.teleSound = null;
     this.setState('RECOVER');
     return true;
   }
@@ -193,6 +200,8 @@ export class Monster implements HitTarget {
     const T = MONSTER_TUNING;
     this.telegraphDur = T.telegraphMin + Math.random() * (T.telegraphMax - T.telegraphMin);
     this.setState('TELEGRAPH');
+    // 預警音：音高隨進度條上升，填滿那一刻發出提示音
+    this.teleSound = sfx.telegraph(this.telegraphDur, this.def.id);
     void engine;
   }
 
@@ -203,6 +212,10 @@ export class Monster implements HitTarget {
     this.stats.attacks++;
     this.stats.byAttack[a.id] = (this.stats.byAttack[a.id] ?? 0) + 1;
     this.setState('ATTACK');
+    this.teleSound?.stop(0.02);
+    this.teleSound = null;
+    sfx.telePeak(this.def.id);
+    sfx.attack(a.id);
     this.proj = { ...this.atkOrigin };
     this.prevProj = { ...this.atkOrigin };
     if (a.shape === 'circle' && a.anchor === 'self') {
@@ -254,15 +267,18 @@ export class Monster implements HitTarget {
   private endAttack(engine: Engine) {
     const a = this.attack;
     if (a.motion === 'leap') {
+      sfx.impact('land');
       engine.shake(9);
       engine.ring(this.pos.x, this.pos.y, 20, a.radius!, '#ffe14a', 0.3);
       engine.puff(this.pos.x, this.pos.y + 20, 12, '#8a8090', 200);
     } else if (a.motion === 'projectile') {
+      sfx.impact('explode');
       engine.ring(this.proj.x, this.proj.y, 10, 70, '#ff7a1a', 0.3);
       engine.sparks(this.proj.x, this.proj.y, 0, 14, ['#ffd25a', '#ff7a1a', '#7fd3ff']);
     }
     this.recoverDur = MONSTER_TUNING.recoverDur;
     this.setState('RECOVER');
+    sfx.tired();
   }
 
   /** 只在 ATTACK 期間呼叫：開啟 Hurtbox，每招最多命中一次 */
@@ -302,6 +318,7 @@ export class Monster implements HitTarget {
         this.dodgeCounted = true;
         player.stats.dodgedHits++;
         engine.label(pp.x, pp.y - 36, '迴避！', '#9fd8ff');
+        sfx.evade();
       }
       return;
     }
