@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Ccircle cx=%2216%22 cy=%2216%22 r=%2214%22 fill=%22%23c8571f%22/%3E%3C/svg%3E" />
+  <title>MH2D — 鬥技場無限刷寶</title>
+  <style>
+    :root {
+      --bg: #12151b; --panel: #1b2029; --panel2: #232a35; --line: #343d4c;
+      --text: #e7ebf1; --muted: #8d97a8; --accent: #ffb347; --gold: #ffd23f;
+      --hp: #e8484f; --sta: #f2c14e; --ok: #5fd38a; --blue: #3fa9f5;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", "Microsoft JhengHei", "PingFang TC", sans-serif; overflow: hidden; }
+    #wrap { position: absolute; left: 50%; top: 50%; transform-origin: 0 0; width: 1280px; height: 720px; }
+    canvas { display: block; width: 1280px; height: 720px; background: #1e222a; cursor: crosshair; }
+    .hidden { display: none !important; }
+    button { font: inherit; cursor: pointer; border: 1px solid var(--line); background: var(--panel2); color: var(--text);
+      border-radius: 8px; padding: 10px 16px; transition: background .12s, transform .05s; }
+    button:hover:not(:disabled) { background: #2d3644; }
+    button:active:not(:disabled) { transform: translateY(1px); }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+    button.primary { background: #c8571f; border-color: #e46c2f; font-weight: 700; }
+    button.primary:hover:not(:disabled) { background: #dc6427; }
+    button.gold { background: #6b5513; border-color: #b8901f; }
+
+    /* ── HUD ── */
+    #hud { position: absolute; inset: 0; pointer-events: none; }
+    .bars { position: absolute; left: 20px; top: 18px; width: 300px; }
+    .bar { height: 16px; background: rgba(0,0,0,.55); border: 1px solid rgba(255,255,255,.15); border-radius: 4px; overflow: hidden; position: relative; margin-bottom: 6px; }
+    .bar > i { position: absolute; left: 0; top: 0; bottom: 0; display: block; transition: width .12s; }
+    .bar.hp > i.fill { background: linear-gradient(#ff6a6a, var(--hp)); }
+    .bar.hp > i.lag { background: rgba(255,255,255,.35); transition: width .6s .2s; }
+    .bar.sta { height: 9px; }
+    .bar.sta > i { background: linear-gradient(#ffe08a, var(--sta)); transition: none; }
+    .bar span { position: absolute; right: 6px; top: -1px; font-size: 12px; font-weight: 700; text-shadow: 0 1px 2px #000; }
+    .potions { font-size: 14px; color: #bff5cf; text-shadow: 0 1px 2px #000; margin-top: 2px; }
+    .potions b { color: #fff; }
+    .boss { position: absolute; left: 50%; top: 16px; transform: translateX(-50%); width: 520px; text-align: center; }
+    .boss .name { font-weight: 800; font-size: 16px; letter-spacing: 1px; text-shadow: 0 1px 3px #000; margin-bottom: 4px; }
+    .boss .name em { font-style: normal; color: var(--accent); margin-left: 8px; }
+    .boss .bar { height: 12px; }
+    .boss .bar > i.fill { background: linear-gradient(#ff9a3c, #c8571f); }
+    .hint { position: absolute; left: 0; right: 0; bottom: 12px; text-align: center; font-size: 13px; color: rgba(231,235,241,.55); }
+    .hint kbd { background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.15); border-radius: 4px; padding: 1px 6px; font-family: inherit; color: #fff; }
+    .weapon-tag { position: absolute; right: 20px; top: 18px; text-align: right; font-size: 13px; color: var(--muted); text-shadow: 0 1px 2px #000; }
+    .weapon-tag b { color: var(--text); font-size: 15px; }
+    #dummy-stats { position: absolute; right: 20px; top: 70px; text-align: right; font-size: 13px; color: var(--muted); }
+
+    /* ── 面板 ── */
+    .screen { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(10,12,16,.72); backdrop-filter: blur(3px); }
+    .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 26px 30px; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+    h1 { margin: 0 0 4px; font-size: 30px; letter-spacing: 2px; }
+    h1 small { font-size: 14px; color: var(--muted); letter-spacing: 0; margin-left: 10px; font-weight: 500; }
+    h2 { margin: 0 0 14px; font-size: 20px; }
+    .sub { color: var(--muted); margin: 0 0 18px; font-size: 14px; }
+    #camp .panel { width: 900px; display: grid; grid-template-columns: 1.15fr 1fr; gap: 26px; }
+    .card { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 14px; }
+    .card h3 { margin: 0 0 10px; font-size: 14px; color: var(--muted); font-weight: 600; letter-spacing: 1px; }
+    .rank-row { display: flex; align-items: center; gap: 10px; }
+    .rank-row .rank { font-size: 34px; font-weight: 900; color: var(--accent); min-width: 120px; text-align: center; }
+    .rank-row button { width: 42px; padding: 8px 0; font-size: 18px; }
+    .rank-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; max-height: 76px; overflow-y: auto; }
+    .rank-list button { padding: 4px 10px; font-size: 13px; }
+    .rank-list button.sel { background: #c8571f; border-color: #e46c2f; }
+    .stat-grid { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 14px; }
+    .stat-grid dt { color: var(--muted); }
+    .stat-grid dd { margin: 0; font-weight: 700; }
+    .inv { display: flex; gap: 10px; }
+    .mat { flex: 1; background: rgba(0,0,0,.2); border-radius: 8px; padding: 10px; text-align: center; border: 1px solid var(--line); }
+    .mat .dot { width: 14px; height: 14px; border-radius: 3px; display: inline-block; vertical-align: -2px; margin-right: 6px; transform: rotate(45deg); }
+    .mat .n { font-size: 22px; font-weight: 800; display: block; margin-top: 4px; }
+    .mat .nm { font-size: 12px; color: var(--muted); }
+    .actions { display: flex; flex-direction: column; gap: 10px; }
+    .actions .primary { font-size: 18px; padding: 14px; }
+    .actions .row { display: flex; gap: 10px; }
+    .actions .row button { flex: 1; }
+    .danger-link { background: none; border: none; color: #c06b6b; font-size: 12px; padding: 4px; align-self: flex-end; }
+    .danger-link:hover:not(:disabled) { background: none; text-decoration: underline; }
+
+    /* 鍛造台 */
+    #forge .panel { width: 820px; }
+    .weapons { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .wcard { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+    .wcard.equipped { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold) inset; }
+    .wcard .top { display: flex; justify-content: space-between; align-items: baseline; }
+    .wcard .wn { font-weight: 800; font-size: 16px; }
+    .wcard .tier { font-size: 12px; color: var(--muted); }
+    .wcard .swatch { display: inline-block; width: 26px; height: 6px; border-radius: 3px; margin-right: 8px; vertical-align: middle; }
+    .wcard .dmg { font-size: 13px; color: var(--muted); }
+    .wcard .dmg b { color: var(--text); }
+    .cost { display: flex; gap: 8px; flex-wrap: wrap; font-size: 13px; min-height: 22px; }
+    .cost span { background: rgba(0,0,0,.25); padding: 2px 8px; border-radius: 10px; }
+    .cost span.lack { color: #ff8080; }
+    .wcard .status { font-size: 12px; color: var(--muted); }
+    .forge-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 16px; }
+    #forge-msg { font-size: 14px; color: var(--ok); min-height: 20px; }
+
+    /* 結算 */
+    #result .panel { width: 480px; text-align: center; }
+    #result h1 { font-size: 40px; margin-bottom: 6px; }
+    #result h1.win { color: var(--gold); text-shadow: 0 0 24px rgba(255,210,63,.35); }
+    #result h1.lose { color: #9aa6b8; }
+    .drops { display: flex; justify-content: center; gap: 10px; margin: 18px 0; min-height: 70px; }
+    .drops .mat { flex: 0 0 110px; animation: pop .35s both; }
+    .unlock { color: var(--gold); font-weight: 800; margin-bottom: 14px; }
+    .result-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+    @keyframes pop { from { transform: scale(.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+
+    #pause .panel { width: 360px; text-align: center; }
+    #pause .actions { margin-top: 16px; }
+    #banner { position: absolute; left: 0; right: 0; top: 42%; text-align: center; font-size: 54px; font-weight: 900; letter-spacing: 6px; pointer-events: none;
+      text-shadow: 0 4px 20px rgba(0,0,0,.8); opacity: 0; transition: opacity .25s; }
+    #banner.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <div id="wrap">
+    <canvas id="game" width="1280" height="720"></canvas>
+
+    <div id="hud" class="hidden">
+      <div class="bars">
+        <div class="bar hp"><i class="lag" id="hp-lag"></i><i class="fill" id="hp-fill"></i><span id="hp-text"></span></div>
+        <div class="bar sta"><i id="sta-fill"></i></div>
+        <div class="potions">回復藥 <b id="potion-count">5</b> / 5　<span style="opacity:.6">[Q]</span></div>
+      </div>
+      <div class="boss" id="boss">
+        <div class="name"><span id="boss-name"></span><em id="boss-rank"></em></div>
+        <div class="bar"><i class="fill" id="boss-fill"></i></div>
+      </div>
+      <div class="weapon-tag">裝備<br /><b id="weapon-name"></b></div>
+      <div id="dummy-stats" class="hidden"></div>
+      <div class="hint">
+        <kbd>WASD</kbd> 移動　<kbd>左鍵</kbd>/<kbd>J</kbd> 按住蓄力・放開揮擊　<kbd>Space</kbd> 翻滾　<kbd>Q</kbd> 藥水　<kbd>Esc</kbd> 暫停
+      </div>
+    </div>
+    <div id="banner"></div>
+
+    <div id="camp" class="screen hidden">
+      <div class="panel">
+        <div>
+          <h1>營地<small>2D 魔物獵人・無限刷寶</small></h1>
+          <p class="sub">討伐 → 拿素材 → 鍛造 → 挑戰更高 Rank。撤退不會失去任何素材。</p>
+          <div class="card">
+            <h3>選擇挑戰階級</h3>
+            <div class="rank-row">
+              <button id="rank-dec" aria-label="降低階級">−</button>
+              <div class="rank" id="rank-label">Rank 1</div>
+              <button id="rank-inc" aria-label="提高階級">＋</button>
+              <div style="font-size:13px;color:var(--muted)">已解鎖至 <b id="unlocked-label" style="color:var(--text)">1</b></div>
+            </div>
+            <div class="rank-list" id="rank-list"></div>
+          </div>
+          <div class="card">
+            <h3 id="monster-title">討伐目標</h3>
+            <dl class="stat-grid" id="monster-stats"></dl>
+          </div>
+        </div>
+        <div>
+          <div class="card">
+            <h3>目前裝備</h3>
+            <div id="camp-weapon" style="font-size:18px;font-weight:800"></div>
+            <div id="camp-weapon-dmg" style="font-size:13px;color:var(--muted);margin-top:4px"></div>
+          </div>
+          <div class="card">
+            <h3>素材箱</h3>
+            <div class="inv" id="camp-inv"></div>
+          </div>
+          <div class="actions">
+            <button class="primary" id="btn-hunt">出發討伐</button>
+            <div class="row">
+              <button id="btn-forge">鍛造台</button>
+              <button id="btn-training">木樁訓練場</button>
+            </div>
+            <button class="danger-link" id="btn-reset">重置存檔</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="forge" class="screen hidden">
+      <div class="panel">
+        <h2>鍛造台</h2>
+        <div class="card" style="margin-bottom:14px"><div class="inv" id="forge-inv"></div></div>
+        <div class="weapons" id="forge-list"></div>
+        <div class="forge-foot">
+          <div id="forge-msg"></div>
+          <button id="forge-close">返回營地</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="result" class="screen hidden">
+      <div class="panel">
+        <h1 id="result-title"></h1>
+        <div class="sub" id="result-sub"></div>
+        <div class="drops" id="result-drops"></div>
+        <div class="unlock hidden" id="result-unlock"></div>
+        <div class="result-actions">
+          <button id="res-forge">返回鍛造台</button>
+          <button id="res-retry">再戰本階</button>
+          <button class="primary" id="res-next">挑戰下一階</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="pause" class="screen hidden">
+      <div class="panel">
+        <h2>暫停</h2>
+        <div class="actions">
+          <button class="primary" id="pause-resume">繼續</button>
+          <button id="pause-quit">撤退回營地</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,324 @@
+// 主迴圈 (requestAnimationFrame + fixed step / clamped dt) 與遊戲流程
+import type { GamePhase, SaveData, HuntResult, HitTarget } from './types';
+import { Engine, VIEW_W, VIEW_H, ARENA } from './core/engine';
+import { Input } from './core/input';
+import { Player } from './core/player';
+import { Monster, TrainingDummy } from './core/monster';
+import { Hud } from './ui/hud';
+import { loadSave, writeSave, resetSave } from './systems/save';
+import { craftWeapon, equipWeapon, addMaterials } from './systems/crafting';
+import { getWeapon } from './data/weapons';
+import { MONSTERS, DEFAULT_MONSTER_ID, rollDrops } from './data/monsters';
+
+const STEP = 1 / 120;
+const MAX_FRAME_DT = 0.1;
+
+interface Hunt {
+  player: Player;
+  monster: Monster | null;
+  dummy: TrainingDummy | null;
+  rank: number;
+  training: boolean;
+  time: number;
+  ending: { victory: boolean; timer: number } | null;
+  result: HuntResult | null;
+}
+
+class Game {
+  phase: GamePhase = 'CAMP';
+  save: SaveData = loadSave();
+  engine = new Engine();
+  input: Input;
+  hud: Hud;
+  hunt: Hunt | null = null;
+  paused = false;
+  private ctx: CanvasRenderingContext2D;
+  private acc = 0;
+  private last = performance.now();
+  private clock = 0;
+  private campDummy = new TrainingDummy(ARENA.cx, ARENA.cy - 40);
+
+  constructor(private canvas: HTMLCanvasElement) {
+    this.ctx = canvas.getContext('2d')!;
+    this.input = new Input(canvas);
+    this.hud = new Hud({
+      setRank: (r) => this.setRank(r),
+      startHunt: () => this.startHunt(this.save.currentRank),
+      startTraining: () => this.startTraining(),
+      openForge: () => this.openForge(),
+      closeForge: () => this.toCamp(),
+      craft: (id) => this.craft(id),
+      equip: (id) => this.equip(id),
+      reset: () => {
+        this.save = resetSave();
+        this.toCamp();
+      },
+      resultForge: () => this.openForge(),
+      resultRetry: () => this.startHunt(this.hunt?.rank ?? this.save.currentRank),
+      resultNext: () => {
+        const r = (this.hunt?.rank ?? this.save.currentRank) + 1;
+        if (r <= this.save.unlockedRank) this.startHunt(r);
+      },
+      resume: () => this.setPaused(false),
+      quit: () => this.quitHunt(),
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Escape' && this.phase === 'HUNT' && this.hunt && !this.hunt.ending) this.setPaused(!this.paused);
+    });
+    window.addEventListener('blur', () => {
+      if (this.phase === 'HUNT' && this.hunt && !this.hunt.ending) this.setPaused(true);
+    });
+    window.addEventListener('resize', () => this.fit());
+    this.fit();
+    this.toCamp();
+    requestAnimationFrame((t) => this.frame(t));
+  }
+
+  private fit() {
+    const s = Math.min(window.innerWidth / VIEW_W, window.innerHeight / VIEW_H);
+    const wrap = document.getElementById('wrap')!;
+    wrap.style.transform = `scale(${s}) translate(-50%, -50%)`;
+  }
+
+  private persist() {
+    writeSave(this.save);
+  }
+
+  // ── 流程 ──
+  toCamp() {
+    this.phase = 'CAMP';
+    this.paused = false;
+    this.hunt = null;
+    this.engine.reset();
+    this.input.enabled = false;
+    this.hud.hideAllScreens();
+    this.hud.hideBanner();
+    this.hud.show('hud', false);
+    this.hud.renderCamp(this.save);
+    this.hud.show('camp', true);
+  }
+
+  setRank(r: number) {
+    const rank = Math.max(1, Math.min(this.save.unlockedRank, Math.floor(r)));
+    this.save = { ...this.save, currentRank: rank };
+    this.persist();
+    this.hud.renderCamp(this.save);
+  }
+
+  openForge(msg = '', color?: string) {
+    this.phase = 'CAMP';
+    this.hunt = null;
+    this.engine.reset();
+    this.hud.hideAllScreens();
+    this.hud.show('hud', false);
+    this.hud.renderForge(this.save, msg, color);
+    this.hud.show('forge', true);
+  }
+
+  craft(id: string) {
+    const r = craftWeapon(this.save, id);
+    if (r.ok) {
+      this.save = r.save;
+      this.persist();
+      this.hud.renderForge(this.save, `鍛造完成：${getWeapon(id).name}（已自動裝備）`);
+    } else {
+      this.hud.renderForge(this.save, r.reason ?? '無法鍛造', '#ff8080');
+    }
+  }
+
+  equip(id: string) {
+    this.save = equipWeapon(this.save, id);
+    this.persist();
+    this.hud.renderForge(this.save, `已裝備：${getWeapon(id).name}`);
+  }
+
+  private beginHuntCommon(target: HitTarget, rank: number | null) {
+    this.phase = 'HUNT';
+    this.paused = false;
+    this.acc = 0;
+    this.engine.reset();
+    this.input.clearAll();
+    this.input.enabled = true;
+    this.hud.hideAllScreens();
+    this.hud.show('hud', true);
+    this.hud.setupHunt(target, rank, getWeapon(this.save.equippedWeaponId).name);
+    this.canvas.focus();
+  }
+
+  startHunt(rank: number) {
+    rank = Math.max(1, Math.min(this.save.unlockedRank, rank));
+    if (this.save.currentRank !== rank) {
+      this.save = { ...this.save, currentRank: rank };
+      this.persist();
+    }
+    const player = new Player(getWeapon(this.save.equippedWeaponId));
+    const monster = new Monster(MONSTERS[DEFAULT_MONSTER_ID], rank);
+    this.hunt = { player, monster, dummy: null, rank, training: false, time: 0, ending: null, result: null };
+    this.beginHuntCommon(monster, rank);
+    this.hud.flashBanner(`Rank ${rank}　狩獵開始！`, '#ffb347', 1300);
+  }
+
+  startTraining() {
+    const player = new Player(getWeapon(this.save.equippedWeaponId));
+    const dummy = new TrainingDummy();
+    this.hunt = { player, monster: null, dummy, rank: 0, training: true, time: 0, ending: null, result: null };
+    this.beginHuntCommon(dummy, null);
+    this.hud.flashBanner('木樁訓練場', '#e7ebf1', 1100);
+  }
+
+  setPaused(p: boolean) {
+    if (this.phase !== 'HUNT') return;
+    this.paused = p;
+    this.hud.show('pause', p);
+    const quit = document.getElementById('pause-quit')!;
+    quit.textContent = this.hunt?.training ? '返回營地' : '撤退回營地';
+    if (!p) {
+      this.input.clearAll();
+      this.last = performance.now();
+    }
+  }
+
+  quitHunt() {
+    if (!this.hunt || this.hunt.training) {
+      this.toCamp();
+      return;
+    }
+    // 主動撤退：同撤退結算，無懲罰
+    this.paused = false;
+    this.hud.show('pause', false);
+    this.finishHunt(false);
+    this.showResult();
+  }
+
+  /** 勝負確定當下就存檔（避免慢動作期間重新整理遺失） */
+  private finishHunt(victory: boolean) {
+    const h = this.hunt!;
+    let drops: Record<string, number> = {};
+    let newly: number | null = null;
+    if (victory && h.monster) {
+      drops = rollDrops(h.monster.def, h.rank);
+      this.save = addMaterials(this.save, drops);
+      if (h.rank >= this.save.unlockedRank) {
+        newly = h.rank + 1;
+        this.save = { ...this.save, unlockedRank: newly };
+      }
+      this.persist();
+    }
+    h.result = { victory, rank: h.rank, training: false, drops, newlyUnlockedRank: newly, timeSec: h.time };
+  }
+
+  private showResult() {
+    const h = this.hunt!;
+    this.phase = 'RESULT';
+    this.input.enabled = false;
+    this.hud.hideBanner();
+    this.hud.renderResult(h.result!, this.save.unlockedRank);
+    this.hud.show('result', true);
+  }
+
+  // ── 模擬 ──
+  private step(dt: number) {
+    const h = this.hunt!;
+    const { player, monster, dummy } = h;
+    if (!h.ending) h.time += dt;
+    const targets: HitTarget[] = monster ? [monster] : dummy ? [dummy] : [];
+    player.update(dt, this.input, this.engine, targets);
+    monster?.update(dt, player, this.engine);
+    dummy?.update(dt);
+
+    // 身體碰撞：翻滾可穿過魔物；其餘時間把玩家推開
+    const body = monster && monster.hp > 0 ? monster : dummy;
+    if (body && player.state !== 'DODGE') {
+      const dx = player.pos.x - body.pos.x;
+      const dy = player.pos.y - body.pos.y;
+      const d = Math.hypot(dx, dy) || 0.001;
+      const min = body.radius + player.radius;
+      if (d < min) {
+        player.pos.x = body.pos.x + (dx / d) * min;
+        player.pos.y = body.pos.y + (dy / d) * min;
+      }
+    }
+
+    this.engine.update(dt);
+    this.input.endStep();
+
+    if (!h.ending && !h.training) {
+      if (monster && monster.hp <= 0) {
+        h.ending = { victory: true, timer: 1.8 };
+        this.finishHunt(true);
+        this.engine.hitstop(160);
+        this.engine.shake(16, 0.5);
+        this.engine.sparks(monster.pos.x, monster.pos.y, 0, 30);
+        this.engine.sparks(monster.pos.x, monster.pos.y, Math.PI, 30);
+        this.hud.flashBanner('討伐成功！', '#ffd23f', 1700);
+      } else if (player.dead) {
+        h.ending = { victory: false, timer: 1.8 };
+        this.finishHunt(false);
+        this.hud.flashBanner('力盡…撤退', '#c9d1dc', 1700);
+      }
+    }
+    if (h.ending) {
+      h.ending.timer -= dt;
+      if (h.ending.timer <= 0) this.showResult();
+    }
+  }
+
+  private frame(now: number) {
+    const realDt = Math.min(MAX_FRAME_DT, Math.max(0, (now - this.last) / 1000));
+    this.last = now;
+    this.clock += realDt;
+
+    if (this.phase === 'HUNT' && this.hunt && !this.paused) {
+      this.engine.updateReal(realDt);
+      if (this.engine.frozen) {
+        this.acc = 0; // 頓幀：凍結模擬
+      } else {
+        // 結算慢動作
+        const scale = this.hunt.ending && this.hunt.ending.timer > 1.0 ? 0.35 : 1;
+        this.acc += realDt * scale;
+        let n = 0;
+        while (this.acc >= STEP && n < 16 && this.phase === 'HUNT') {
+          this.step(STEP);
+          this.acc -= STEP;
+          n++;
+        }
+      }
+      if (this.hunt) {
+        const h = this.hunt;
+        this.hud.updateHunt(h.player, (h.monster ?? h.dummy)!, h.dummy ? { total: h.dummy.totalDamage, last: h.dummy.lastHit } : undefined);
+      }
+    } else if (this.phase !== 'HUNT') {
+      this.campDummy.update(realDt);
+    }
+    this.render();
+    requestAnimationFrame((t) => this.frame(t));
+  }
+
+  private render() {
+    const ctx = this.ctx;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, VIEW_W, VIEW_H);
+    ctx.setTransform(1, 0, 0, 1, this.engine.shakeX, this.engine.shakeY);
+    this.engine.drawArena(ctx);
+    const h = this.hunt;
+    if (!h) {
+      this.campDummy.draw(ctx, this.clock);
+      return;
+    }
+    this.engine.drawBelow(ctx);
+    h.monster?.drawTelegraph(ctx);
+    // 依 y 排序繪製
+    const drawables: { y: number; draw: () => void }[] = [];
+    if (h.monster) drawables.push({ y: h.monster.pos.y, draw: () => h.monster!.draw(ctx, this.clock) });
+    if (h.dummy) drawables.push({ y: h.dummy.pos.y, draw: () => h.dummy!.draw(ctx, this.clock) });
+    drawables.push({ y: h.player.pos.y, draw: () => h.player.draw(ctx, this.clock) });
+    drawables.sort((a, b) => a.y - b.y).forEach((d) => d.draw());
+    this.engine.drawAbove(ctx);
+  }
+}
+
+const canvas = document.getElementById('game') as HTMLCanvasElement;
+canvas.tabIndex = 0;
+const game = new Game(canvas);
+// 供除錯 / 自動化驗收使用
+(window as unknown as { __mh: Game }).__mh = game;

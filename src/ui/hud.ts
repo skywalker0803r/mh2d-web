@@ -1,0 +1,206 @@
+// 血條、耐力條、藥水數、營地 / 鍛造台 / 結算 / 暫停 Modal
+import type { SaveData, HuntResult, HitTarget } from '../types';
+import type { Player } from '../core/player';
+import { PLAYER_TUNING } from '../core/player';
+import { MATERIALS, MATERIAL_ORDER } from '../data/materials';
+import { WEAPONS, getWeapon } from '../data/weapons';
+import { MONSTERS, DEFAULT_MONSTER_ID, scaledMonsterStats } from '../data/monsters';
+import { forgeStatus } from '../systems/crafting';
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+
+export interface UiActions {
+  setRank(rank: number): void;
+  startHunt(): void;
+  startTraining(): void;
+  openForge(): void;
+  closeForge(): void;
+  craft(weaponId: string): void;
+  equip(weaponId: string): void;
+  reset(): void;
+  resultForge(): void;
+  resultRetry(): void;
+  resultNext(): void;
+  resume(): void;
+  quit(): void;
+}
+
+function matChip(id: string, n: number, extra = '') {
+  const m = MATERIALS[id];
+  return `<div class="mat" ${extra}><span class="dot" style="background:${m.color}"></span><span class="nm">${m.name}</span><span class="n">${n}</span></div>`;
+}
+
+export class Hud {
+  private banner = $('banner');
+  private bannerTimer = 0;
+
+  constructor(private act: UiActions) {
+    $('rank-dec').onclick = () => this.act.setRank(this.lastSave!.currentRank - 1);
+    $('rank-inc').onclick = () => this.act.setRank(this.lastSave!.currentRank + 1);
+    $('btn-hunt').onclick = () => this.act.startHunt();
+    $('btn-training').onclick = () => this.act.startTraining();
+    $('btn-forge').onclick = () => this.act.openForge();
+    $('forge-close').onclick = () => this.act.closeForge();
+    $('btn-reset').onclick = () => {
+      if (confirm('確定要重置存檔？所有素材、武器與 Rank 進度都會清除。')) this.act.reset();
+    };
+    $('res-forge').onclick = () => this.act.resultForge();
+    $('res-retry').onclick = () => this.act.resultRetry();
+    $('res-next').onclick = () => this.act.resultNext();
+    $('pause-resume').onclick = () => this.act.resume();
+    $('pause-quit').onclick = () => this.act.quit();
+    $('rank-list').addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest('button[data-rank]') as HTMLElement | null;
+      if (b) this.act.setRank(Number(b.dataset.rank));
+    });
+    $('forge-list').addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest('button[data-act]') as HTMLElement | null;
+      if (!b) return;
+      if (b.dataset.act === 'craft') this.act.craft(b.dataset.id!);
+      else this.act.equip(b.dataset.id!);
+    });
+  }
+
+  private lastSave: SaveData | null = null;
+
+  show(id: 'camp' | 'forge' | 'result' | 'pause' | 'hud', on: boolean) {
+    $(id).classList.toggle('hidden', !on);
+  }
+  hideAllScreens() {
+    for (const id of ['camp', 'forge', 'result', 'pause'] as const) this.show(id, false);
+  }
+
+  // ── 營地 ──
+  renderCamp(save: SaveData) {
+    this.lastSave = save;
+    $('rank-label').textContent = `Rank ${save.currentRank}`;
+    $('unlocked-label').textContent = String(save.unlockedRank);
+    ($('rank-dec') as HTMLButtonElement).disabled = save.currentRank <= 1;
+    ($('rank-inc') as HTMLButtonElement).disabled = save.currentRank >= save.unlockedRank;
+    // 最多列出最近 30 階，避免無限升階後清單爆炸
+    const from = Math.max(1, save.unlockedRank - 29);
+    let html = '';
+    for (let r = from; r <= save.unlockedRank; r++) {
+      html += `<button data-rank="${r}" class="${r === save.currentRank ? 'sel' : ''}">R${r}</button>`;
+    }
+    $('rank-list').innerHTML = html;
+
+    const def = MONSTERS[DEFAULT_MONSTER_ID];
+    const s = scaledMonsterStats(def, save.currentRank);
+    $('monster-title').textContent = `討伐目標：${def.name}`;
+    const plateChance = def.drops.find((d) => d.materialId === 'plate');
+    const pc = plateChance ? Math.min(1, plateChance.chance + (save.currentRank >= 2 ? (plateChance.chancePerRank ?? 0) * (save.currentRank - 1) : 0)) : 0;
+    $('monster-stats').innerHTML = `
+      <dt>體力</dt><dd>${s.hp.toLocaleString()}</dd>
+      <dt>攻擊力</dt><dd>${s.damage}（你的體力 ${PLAYER_TUNING.maxHp}）</dd>
+      <dt>素材量加成</dt><dd>×${s.dropBonusMultiplier.toFixed(2)}</dd>
+      <dt>逆鱗掉落率</dt><dd>${Math.round(pc * 100)}%</dd>`;
+
+    const w = getWeapon(save.equippedWeaponId);
+    $('camp-weapon').innerHTML = `<span style="display:inline-block;width:26px;height:6px;border-radius:3px;background:${w.color};vertical-align:middle;margin-right:8px"></span>${w.name}`;
+    $('camp-weapon-dmg').textContent = `蓄力 1/2/3 段：${w.chargeMultipliers.map((m) => Math.round(w.baseDamage * m)).join(' / ')}（破綻 ×1.35）`;
+    $('camp-inv').innerHTML = MATERIAL_ORDER.map((id) => matChip(id, save.inventory[id] ?? 0)).join('');
+  }
+
+  // ── 鍛造台 ──
+  renderForge(save: SaveData, msg = '', msgColor = 'var(--ok)') {
+    this.lastSave = save;
+    $('forge-inv').innerHTML = MATERIAL_ORDER.map((id) => matChip(id, save.inventory[id] ?? 0)).join('');
+    $('forge-list').innerHTML = WEAPONS.map((w) => {
+      const st = forgeStatus(save, w);
+      const equipped = save.equippedWeaponId === w.id;
+      const costHtml = Object.keys(w.cost).length
+        ? Object.entries(w.cost).map(([id, n]) => {
+            const have = save.inventory[id] ?? 0;
+            const lack = have < n && st !== 'OWNED';
+            return `<span class="${lack ? 'lack' : ''}">${MATERIALS[id].name} ${have}/${n}</span>`;
+          }).join('')
+        : '<span>初始裝備</span>';
+      let btn = '';
+      let status = '';
+      if (st === 'OWNED') {
+        btn = equipped
+          ? '<button disabled>裝備中</button>'
+          : `<button data-act="equip" data-id="${w.id}">裝備</button>`;
+        status = '已擁有';
+      } else if (st === 'CRAFTABLE') {
+        btn = `<button class="primary" data-act="craft" data-id="${w.id}">鍛造並裝備</button>`;
+        status = '素材足夠，可以鍛造！';
+      } else if (st === 'LOCKED_PREREQ') {
+        btn = '<button disabled>未解鎖</button>';
+        status = `需先擁有「${getWeapon(w.requires!).name}」`;
+      } else {
+        btn = '<button disabled>素材不足</button>';
+        status = '繼續討伐收集素材';
+      }
+      return `<div class="wcard ${equipped ? 'equipped' : ''}">
+        <div class="top"><span class="wn"><span class="swatch" style="background:${w.color}"></span>${w.name}</span><span class="tier">Tier ${w.tier}</span></div>
+        <div class="dmg">基礎傷害 <b>${w.baseDamage}</b>　3 段蓄力 <b>${Math.round(w.baseDamage * w.chargeMultipliers[2])}</b>　射程 ${w.swingRange}px</div>
+        <div class="cost">${costHtml}</div>
+        <div class="status">${status}</div>
+        ${btn}
+      </div>`;
+    }).join('');
+    const m = $('forge-msg');
+    m.textContent = msg;
+    m.style.color = msgColor;
+  }
+
+  // ── 狩獵 HUD ──
+  setupHunt(target: HitTarget, rank: number | null, weaponName: string) {
+    $('boss-name').textContent = target.name;
+    $('boss-rank').textContent = rank ? `Rank ${rank}` : '訓練';
+    $('weapon-name').textContent = weaponName;
+    $('boss').classList.toggle('hidden', rank === null);
+    $('dummy-stats').classList.toggle('hidden', rank !== null);
+  }
+
+  updateHunt(player: Player, target: HitTarget, dummyInfo?: { total: number; last: number }) {
+    const hpPct = (player.hp / player.maxHp) * 100;
+    $('hp-fill').style.width = `${hpPct}%`;
+    $('hp-lag').style.width = `${hpPct}%`;
+    $('hp-text').textContent = `${Math.ceil(player.hp)} / ${player.maxHp}`;
+    $('sta-fill').style.width = `${(player.stamina / PLAYER_TUNING.maxStamina) * 100}%`;
+    $('potion-count').textContent = String(player.potions);
+    $('boss-fill').style.width = `${(target.hp / target.maxHp) * 100}%`;
+    if (dummyInfo) {
+      $('dummy-stats').innerHTML = `上一擊 <b style="color:#fff">${dummyInfo.last}</b><br>累計傷害 <b style="color:#fff">${dummyInfo.total}</b><br><span style="font-size:12px">Esc 返回營地</span>`;
+    }
+  }
+
+  flashBanner(text: string, color: string, ms = 1400) {
+    this.banner.textContent = text;
+    this.banner.style.color = color;
+    this.banner.classList.add('show');
+    clearTimeout(this.bannerTimer);
+    this.bannerTimer = window.setTimeout(() => this.banner.classList.remove('show'), ms);
+  }
+  hideBanner() {
+    clearTimeout(this.bannerTimer);
+    this.banner.classList.remove('show');
+  }
+
+  // ── 結算 ──
+  renderResult(r: HuntResult, unlockedRank: number) {
+    const t = $('result-title');
+    t.textContent = r.victory ? '討伐成功' : '撤退';
+    t.className = r.victory ? 'win' : 'lose';
+    const mm = Math.floor(r.timeSec / 60);
+    const ss = Math.floor(r.timeSec % 60).toString().padStart(2, '0');
+    $('result-sub').textContent = r.victory
+      ? `Rank ${r.rank}・討伐時間 ${mm}:${ss}`
+      : `Rank ${r.rank}・沒關係，身上的素材一個都不會少，整備後再來！`;
+    const ids = MATERIAL_ORDER.filter((id) => r.drops[id]);
+    $('result-drops').innerHTML = r.victory
+      ? ids.length
+        ? ids.map((id, i) => matChip(id, r.drops[id], `style="animation-delay:${0.15 + i * 0.15}s"`).replace('class="n">', 'class="n">+')).join('')
+        : '<div class="sub">這次沒有掉落素材…</div>'
+      : '<div class="sub">本次無報酬（也無懲罰）</div>';
+    const u = $('result-unlock');
+    u.classList.toggle('hidden', !r.newlyUnlockedRank);
+    if (r.newlyUnlockedRank) u.textContent = `★ 解鎖 Rank ${r.newlyUnlockedRank}！`;
+    const next = $('res-next') as HTMLButtonElement;
+    next.disabled = r.rank + 1 > unlockedRank;
+    next.textContent = `挑戰 Rank ${r.rank + 1}`;
+  }
+}
