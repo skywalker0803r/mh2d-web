@@ -12,7 +12,7 @@ import { Hud } from './ui/hud';
 import { loadSave, writeSave, resetSave } from './systems/save';
 import { craftWeapon, equipWeapon, addMaterials } from './systems/crafting';
 import { getWeapon } from './data/weapons';
-import { MONSTERS, DEFAULT_MONSTER_ID, rollDrops } from './data/monsters';
+import { MONSTERS, getMonster, rollDrops } from './data/monsters';
 
 const STEP = 1 / 120;
 const MAX_FRAME_DT = 0.1;
@@ -57,6 +57,7 @@ class Game {
     this.input = new Input(canvas);
     this.hud = new Hud({
       setRank: (r) => this.setRank(r),
+      selectMonster: (id) => this.selectMonster(id),
       startHunt: () => this.startHunt(this.save.currentRank),
       startTraining: () => this.startTraining(),
       openForge: () => this.openForge(),
@@ -119,6 +120,14 @@ class Game {
     this.hud.renderCamp(this.save);
   }
 
+  selectMonster(id: string) {
+    const def = MONSTERS[id];
+    if (!def || def.unlockRank > this.save.unlockedRank) return;
+    this.save = { ...this.save, selectedMonsterId: id };
+    this.persist();
+    this.hud.renderCamp(this.save);
+  }
+
   openForge(msg = '', color?: string) {
     this.phase = 'CAMP';
     this.hunt = null;
@@ -155,7 +164,7 @@ class Game {
     this.input.enabled = true;
     this.hud.hideAllScreens();
     this.hud.show('hud', true);
-    this.hud.setupHunt(target, rank, getWeapon(this.save.equippedWeaponId).name, this.save.equippedWeaponId);
+    this.hud.setupHunt(target, rank, getWeapon(this.save.equippedWeaponId));
     this.canvas.focus();
   }
 
@@ -166,10 +175,10 @@ class Game {
       this.persist();
     }
     const player = new Player(getWeapon(this.save.equippedWeaponId));
-    const monster = new Monster(MONSTERS[DEFAULT_MONSTER_ID], rank);
+    const monster = new Monster(getMonster(this.save.selectedMonsterId), rank);
     this.hunt = { player, monster, dummy: null, rank, training: false, time: 0, ending: null, result: null };
     this.beginHuntCommon(monster, rank);
-    this.hud.flashBanner(`Rank ${rank}　狩獵開始！`, '#ffb347', 1300);
+    this.hud.flashBanner(`${monster.name}　Rank ${rank}`, '#ffb347', 1300);
   }
 
   startTraining() {
@@ -218,7 +227,7 @@ class Game {
       }
       this.persist();
     }
-    h.result = { victory, rank: h.rank, training: false, drops, newlyUnlockedRank: newly, timeSec: h.time };
+    h.result = { victory, rank: h.rank, monsterId: h.monster?.def.id ?? '', training: false, drops, newlyUnlockedRank: newly, timeSec: h.time };
   }
 
   private showResult() {
@@ -301,7 +310,7 @@ class Game {
       }
       if (this.hunt) {
         const h = this.hunt;
-        this.hud.updateHunt(h.player, (h.monster ?? h.dummy)!, h.dummy ? { total: h.dummy.totalDamage, last: h.dummy.lastHit } : undefined);
+        this.hud.updateHunt(h.player, (h.monster ?? h.dummy)!, h.dummy ? { total: h.dummy.totalDamage, last: h.dummy.lastHit, stun: h.dummy.stun } : undefined);
       }
     } else if (this.phase !== 'HUNT') {
       // 營地背景也有火星飄動

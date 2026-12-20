@@ -30,6 +30,27 @@ export const PLAYER_TUNING = {
   swingHitAt: 0.05, // 揮擊判定時間點
 };
 
+/** 雙劍：點擊 / 按住連段，第 3 段 360° 迴旋 */
+export const DUAL_TUNING = {
+  stepDur: [0.2, 0.2, 0.32] as const,
+  spinArc: Math.PI * 2,
+  hitstopMs: [25, 25, 45] as const,
+  shakePx: [2, 2, 5] as const,
+  moveMul: 0.5,
+};
+
+/** 大錘：可移動蓄力，3 段為範圍重擊，累積暈眩 */
+export const HAMMER_TUNING = {
+  chargeMoveMul: 0.7,
+  swingDur: [0.32, 0.38, 0.5] as const,
+  arcs: [(Math.PI * 2) / 3, Math.PI / 2] as const,
+  hitstopMs: [45, 70, 100] as const,
+  shakePx: [5, 8, 14] as const,
+  stun: [15, 25, 50] as const,
+  aoeRadius: 110,
+  aoeOffset: 60,
+};
+
 interface Afterimage { x: number; y: number; angle: number; life: number; dir: Dir; frame: number; rot: number }
 
 export class Player {
@@ -46,6 +67,9 @@ export class Player {
   stateTime = 0;
   chargeTime = 0;
   swingLevel: 1 | 2 | 3 = 1;
+  /** 雙劍連段：目前第幾段、是否已預約下一段 */
+  comboStep: 1 | 2 | 3 = 1;
+  private comboQueued = false;
   private swingHitDone = false;
   private dodgeDir: Vec2 = { x: 0, y: -1 };
   iframe = 0;
@@ -129,10 +153,17 @@ export class Player {
       }
     }
 
-    // ── 開始蓄力 ──
-    if (input.attackPressed && (this.state === 'IDLE' || this.state === 'MOVE')) {
-      this.chargeTime = 0;
-      this.setState('CHARGE');
+    // ── 開始攻擊：大劍 / 大錘進入蓄力；雙劍直接出第 1 段（按住也會自動出手） ──
+    const type = this.weapon.type;
+    const ready = this.state === 'IDLE' || this.state === 'MOVE';
+    if (ready && (input.attackPressed || (type === 'dual' && input.attackHeld))) {
+      if (type === 'dual') {
+        this.faceInput(input, mv, moving, mouseAngle);
+        this.startCombo(1);
+      } else {
+        this.chargeTime = 0;
+        this.setState('CHARGE');
+      }
     }
 
     switch (this.state) {
@@ -152,24 +183,40 @@ export class Player {
         if (lvl !== prev) {
           engine.ring(this.pos.x, this.pos.y, 18, lvl === 3 ? 70 : 50, lvl === 3 ? '#ff4040' : '#ffd23f', 0.3);
         }
-        this.vel.x = mv.x * T.chargeMoveSpeed;
-        this.vel.y = mv.y * T.chargeMoveSpeed;
+        const csp = type === 'hammer' ? T.speed * HAMMER_TUNING.chargeMoveMul : T.chargeMoveSpeed;
+        this.vel.x = mv.x * csp;
+        this.vel.y = mv.y * csp;
         if (input.aimMode === 'mouse') this.facing = mouseAngle;
         else if (moving) this.facing = Math.atan2(mv.y, mv.x);
         if (input.attackReleased || !input.attackHeld) this.release(engine);
         break;
       }
       case 'ATTACK': {
-        const dur = T.swingDur[this.swingLevel - 1];
-        // 揮擊時微幅前衝
-        const lunge = this.stateTime < 0.12 ? 160 : 0;
-        this.vel.x = Math.cos(this.facing) * lunge;
-        this.vel.y = Math.sin(this.facing) * lunge;
+        const dur = this.attackDur;
+        if (type === 'dual') {
+          // 雙劍：攻擊中可移動（50%），第 1、2 段帶小前衝
+          const lunge = this.comboStep < 3 && this.stateTime < 0.08 ? 120 : 0;
+          this.vel.x = mv.x * T.speed * DUAL_TUNING.moveMul + Math.cos(this.facing) * lunge;
+          this.vel.y = mv.y * T.speed * DUAL_TUNING.moveMul + Math.sin(this.facing) * lunge;
+          if (input.attackPressed) this.comboQueued = true;
+        } else {
+          // 揮擊時微幅前衝
+          const lunge = this.stateTime < 0.12 ? (type === 'hammer' ? 120 : 160) : 0;
+          this.vel.x = Math.cos(this.facing) * lunge;
+          this.vel.y = Math.sin(this.facing) * lunge;
+        }
         if (!this.swingHitDone && this.stateTime >= T.swingHitAt) {
           this.swingHitDone = true;
           this.resolveSwing(engine, targets);
         }
-        if (this.stateTime >= dur) this.setState('IDLE');
+        if (this.stateTime >= dur) {
+          if (type === 'dual' && (this.comboQueued || input.attackHeld)) {
+            this.faceInput(input, mv, moving, mouseAngle);
+            this.startCombo(this.comboStep === 3 ? 1 : ((this.comboStep + 1) as 2 | 3));
+          } else {
+            this.setState('IDLE');
+          }
+        }
         break;
       }
       case 'DODGE': {
@@ -219,6 +266,26 @@ export class Player {
     clampToArena(this.pos, this.radius);
   }
 
+  private faceInput(input: Input, mv: Vec2, moving: boolean, mouseAngle: number) {
+    if (input.aimMode === 'mouse') this.facing = mouseAngle;
+    else if (moving) this.facing = Math.atan2(mv.y, mv.x);
+  }
+
+  private startCombo(step: 1 | 2 | 3) {
+    this.comboStep = step;
+    this.comboQueued = false;
+    this.swingHitDone = false;
+    this.setState('ATTACK');
+  }
+
+  /** 目前攻擊動作的總時間 */
+  get attackDur(): number {
+    const t = this.weapon.type;
+    if (t === 'dual') return DUAL_TUNING.stepDur[this.comboStep - 1];
+    if (t === 'hammer') return HAMMER_TUNING.swingDur[this.swingLevel - 1];
+    return PLAYER_TUNING.swingDur[this.swingLevel - 1];
+  }
+
   private release(_engine: Engine) {
     this.swingLevel = this.chargeLevel;
     this.swingHitDone = false;
@@ -226,37 +293,83 @@ export class Player {
   }
 
   private resolveSwing(engine: Engine, targets: HitTarget[]) {
-    const T = PLAYER_TUNING;
     const w = this.weapon;
-    const lvl = this.swingLevel;
-    engine.slash(this.pos.x, this.pos.y, this.facing, w.swingArcRad, w.swingRange, lvl);
+    const type = w.type;
+    const { x, y } = this.pos;
+    let mult: number, hitstop: number, shake: number, heavy: boolean, stun = 0;
+    // 判定區：扇形（arc, range）或圓形範圍（aoe）
+    let arc = w.swingArcRad;
+    let aoe: { x: number; y: number; r: number } | null = null;
+
+    if (type === 'dual') {
+      const st = this.comboStep;
+      mult = w.chargeMultipliers[st - 1];
+      hitstop = DUAL_TUNING.hitstopMs[st - 1];
+      shake = DUAL_TUNING.shakePx[st - 1];
+      heavy = false;
+      if (st === 3) arc = DUAL_TUNING.spinArc;
+      engine.slash(x, y, this.facing, arc, w.swingRange, st === 3 ? 2 : 1, st === 3 ? '#ffd23f' : '#c8f0ff');
+    } else if (type === 'hammer') {
+      const lvl = this.swingLevel;
+      const H = HAMMER_TUNING;
+      mult = w.chargeMultipliers[lvl - 1];
+      hitstop = H.hitstopMs[lvl - 1];
+      shake = H.shakePx[lvl - 1];
+      heavy = lvl === 3;
+      stun = H.stun[lvl - 1];
+      if (lvl === 3) {
+        aoe = { x: x + Math.cos(this.facing) * H.aoeOffset, y: y + Math.sin(this.facing) * H.aoeOffset, r: H.aoeRadius };
+        engine.ring(aoe.x, aoe.y, 16, aoe.r, '#ffd23f', 0.35);
+        engine.puff(aoe.x, aoe.y, 16, '#8a8090', 240);
+        engine.sparks(aoe.x, aoe.y, -Math.PI / 2, 12);
+        engine.shake(6); // 即使揮空也有落地震動
+      } else {
+        arc = H.arcs[lvl - 1];
+        engine.slash(x, y, this.facing, arc, w.swingRange, lvl);
+      }
+    } else {
+      const lvl = this.swingLevel;
+      mult = w.chargeMultipliers[lvl - 1];
+      hitstop = PLAYER_TUNING.hitstopMs[lvl - 1];
+      shake = PLAYER_TUNING.shakePx[lvl - 1];
+      heavy = lvl === 3;
+      engine.slash(x, y, this.facing, arc, w.swingRange, lvl);
+    }
+
     let hitAny = false;
     for (const t of targets) {
       if (t.hp <= 0) continue;
-      const dx = t.pos.x - this.pos.x;
-      const dy = t.pos.y - this.pos.y;
+      const dx = t.pos.x - x;
+      const dy = t.pos.y - y;
       const d = len(dx, dy);
-      if (d - t.radius > w.swingRange) continue;
       const a = Math.atan2(dy, dx);
-      // 目標貼身時角度判定放寬（目標本體佔的角度）
-      const extra = d > 1 ? Math.asin(Math.min(1, t.radius / d)) : Math.PI;
-      if (Math.abs(angleDiff(a, this.facing)) > w.swingArcRad / 2 + extra) continue;
+      if (aoe) {
+        if (Math.hypot(t.pos.x - aoe.x, t.pos.y - aoe.y) - t.radius > aoe.r) continue;
+      } else {
+        if (d - t.radius > w.swingRange) continue;
+        // 目標貼身時角度判定放寬（目標本體佔的角度）
+        const extra = d > 1 ? Math.asin(Math.min(1, t.radius / d)) : Math.PI;
+        if (arc < Math.PI * 2 && Math.abs(angleDiff(a, this.facing)) > arc / 2 + extra) continue;
+      }
       const exposed = t.isExposed();
-      let dmg = w.baseDamage * w.chargeMultipliers[lvl - 1];
+      let dmg = w.baseDamage * mult;
       if (exposed) dmg *= 1.35;
       dmg = Math.round(dmg * (0.95 + Math.random() * 0.1));
       t.takeHit(dmg);
       hitAny = true;
       const hx = t.pos.x - Math.cos(a) * t.radius * 0.6;
       const hy = t.pos.y - Math.sin(a) * t.radius * 0.6;
-      const gold = exposed || lvl === 3;
-      engine.damageText(hx, hy - t.radius * 0.5, dmg, gold);
+      engine.damageText(hx, hy - t.radius * 0.5, dmg, exposed || heavy);
       if (exposed) engine.label(hx, hy - t.radius * 0.5 - 52, '弱點！', '#ffd23f');
       engine.sparks(hx, hy, a, 8 + Math.floor(Math.random() * 7));
+      if (stun && t.addStun?.(stun)) {
+        engine.label(t.pos.x, Math.max(t.pos.y - t.radius - 80, 150), '暈眩！', '#ffe14a', true);
+        engine.ring(t.pos.x, t.pos.y, 10, 90, '#ffe14a', 0.4);
+      }
     }
     if (hitAny) {
-      engine.hitstop(T.hitstopMs[lvl - 1]);
-      engine.shake(T.shakePx[lvl - 1]);
+      engine.hitstop(hitstop);
+      engine.shake(shake);
     }
   }
 
@@ -306,18 +419,41 @@ export class Player {
   /** 劍的角度（劍尖方向）與是否畫在身體後面 */
   private swordPose(): { angle: number; behind: boolean } | null {
     const f = this.facing;
+    const type = this.weapon.type;
     if (this.state === 'DODGE') return null;
+    const sgn = Math.cos(f) >= 0 ? 1 : -1;
     if (this.state === 'CHARGE') {
+      if (type === 'hammer') {
+        // 大錘：拖在身後低處
+        const a = f + Math.PI * 0.75 * sgn;
+        return { angle: a, behind: Math.sin(a) < 0.2 };
+      }
       // 高舉過肩：劍尖朝身後上方
-      const a = f + Math.PI * 0.8 * (Math.cos(f) >= 0 ? -1 : 1);
+      const a = f + Math.PI * 0.8 * -sgn;
       return { angle: a, behind: Math.sin(a) < 0.2 };
     }
     if (this.state === 'ATTACK') {
-      const k = Math.min(1, this.stateTime / 0.09);
-      const arc = this.weapon.swingArcRad;
-      const sgn = Math.cos(f) >= 0 ? 1 : -1;
-      const a = f - sgn * arc / 2 + sgn * arc * k;
+      if (type === 'dual') {
+        if (this.comboStep === 3) {
+          const a = f + (this.stateTime / DUAL_TUNING.stepDur[2]) * Math.PI * 2 * sgn;
+          return { angle: a, behind: Math.sin(a) < -0.3 };
+        }
+        const k = Math.min(1, this.stateTime / 0.07);
+        const dirS = this.comboStep === 1 ? sgn : -sgn;
+        const arc = this.weapon.swingArcRad;
+        const a = f - (dirS * arc) / 2 + dirS * arc * k;
+        return { angle: a, behind: Math.sin(a) < -0.3 };
+      }
+      const k = Math.min(1, this.stateTime / (type === 'hammer' ? 0.12 : 0.09));
+      const arc = type === 'hammer' && this.swingLevel === 3 ? Math.PI * 1.2 : this.weapon.swingArcRad;
+      // 大錘 1 段為上撈（反方向），其餘由上往下
+      const dirS = type === 'hammer' && this.swingLevel === 1 ? -sgn : sgn;
+      const a = f - (dirS * arc) / 2 + dirS * arc * k;
       return { angle: a, behind: Math.sin(a) < -0.3 };
+    }
+    if (type === 'dual') {
+      // 雙劍：反手垂在身側
+      return { angle: Math.PI / 2 + 0.5 * sgn, behind: this.dir === 'up' };
     }
     // 背在背上
     const d = this.dir;
@@ -340,9 +476,16 @@ export class Player {
       const w = this.weapon;
       ctx.fillStyle = ditherPattern(ctx, hexA(color, 0.5), 'lo');
       ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.arc(x, y, w.swingRange, this.facing - w.swingArcRad / 2, this.facing + w.swingArcRad / 2);
-      ctx.closePath();
+      if (w.type === 'hammer' && lvl === 3) {
+        // 大錘 3 段：預覽前方圓形範圍
+        const H = HAMMER_TUNING;
+        ctx.arc(x + Math.cos(this.facing) * H.aoeOffset, y + Math.sin(this.facing) * H.aoeOffset, H.aoeRadius, 0, Math.PI * 2);
+      } else {
+        const arc = w.type === 'hammer' ? HAMMER_TUNING.arcs[lvl - 1] : w.swingArcRad;
+        ctx.moveTo(x, y);
+        ctx.arc(x, y, w.swingRange, this.facing - arc / 2, this.facing + arc / 2);
+        ctx.closePath();
+      }
       ctx.fill();
       const R = 34 + lvl * 4 + pulse * 6;
       ctx.strokeStyle = hexA(color, 0.35);
@@ -387,7 +530,13 @@ export class Player {
       const hand = this.state === 'IDLE' || this.state === 'MOVE' || this.state === 'HEAL'
         ? { x: x + (this.dir === 'left' ? 4 : this.dir === 'right' ? -4 : 0), y: y - 2 }
         : { x: x + Math.cos(this.facing) * 6, y: y + Math.sin(this.facing) * 4 - 2 };
-      blit(ctx, swordImg, hand.x, hand.y, { rot: sw.angle + Math.PI / 2, ax: 0.5, ay: 0.84 });
+      const ay = this.weapon.type === 'hammer' ? 0.9 : this.weapon.type === 'dual' ? 0.8 : 0.84;
+      blit(ctx, swordImg, hand.x, hand.y, { rot: sw.angle + Math.PI / 2, ax: 0.5, ay });
+      if (this.weapon.type === 'dual') {
+        // 第二把：另一隻手，角度錯開
+        const off = this.state === 'ATTACK' ? (this.comboStep === 3 ? Math.PI : -0.9) : 0.9;
+        blit(ctx, swordImg, hand.x - Math.cos(this.facing) * 8, hand.y + 4, { rot: sw.angle + off + Math.PI / 2, ax: 0.5, ay });
+      }
     };
     if (sw?.behind) drawSword();
 

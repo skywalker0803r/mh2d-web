@@ -1,18 +1,20 @@
-<!doctype html><html><body style="background:#3a3046;margin:0"><canvas id="c" width="1400" height="900"></canvas>
+<!doctype html><html><body style="background:#3a3046;margin:0"><canvas id="c" width="1900" height="1100"></canvas>
 <script type="module">
-import { getSprites, BEAST_POSES } from '/src/art/sprites.ts';
+import { getSprites } from '/src/art/sprites.ts';
+import { getMonsterArt, POSE_KEYS } from '/src/art/monsters.ts';
 const S = getSprites();
 const c = document.getElementById('c').getContext('2d');
 c.imageSmoothingEnabled = false;
-let x = 10, y = 10;
-const put = (cv, s = 6) => { c.drawImage(cv, x, y, cv.width * s, cv.height * s); x += cv.width * s + 12; };
-for (const d of ['down','up','right','left']) { for (const f of S.hunter[d]) put(f); }
-x = 10; y = 170;
-for (const k of Object.keys(S.swords)) put(S.swords[k], 4);
-put(S.dummy, 4); put(S.potion, 6); for (const k in S.materials) put(S.materials[k], 6);
-x = 10; y = 330;
-for (const k of Object.keys(BEAST_POSES).slice(0,4)) put(S.beast[k], 3.5);
-x = 10; y = 560;
-for (const k of Object.keys(BEAST_POSES).slice(4)) put(S.beast[k], 3.5);
+let x = 10, y = 10, rowH = 0;
+const put = (cv, s = 6) => { c.drawImage(cv, x, y, cv.width * s, cv.height * s); x += cv.width * s + 12; rowH = Math.max(rowH, cv.height * s); };
+const nl = () => { x = 10; y += rowH + 14; rowH = 0; };
+for (const d of ['down','up','right','left']) { for (const f of S.hunter[d]) put(f, 4); } nl();
+for (const k of Object.keys(S.swords)) put(S.swords[k], 3);
+put(S.dummy, 3); put(S.potion, 4); for (const k in S.materials) put(S.materials[k], 4); nl();
+for (const id of ['wyvern_alpha','thunder_wolf','azure_rath']) {
+  const art = getMonsterArt(id);
+  for (const k of POSE_KEYS) put(art.poses[k], 2);
+  nl();
+}
 window.__done = true;
 </script></body></html>

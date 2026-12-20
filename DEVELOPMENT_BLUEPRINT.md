@@ -1,6 +1,6 @@
 # DEVELOPMENT_BLUEPRINT.md — 2D 魔物獵人無限刷寶原型 (Web Canvas)
 
-> 本文件與程式碼同步（M1～M5 已完成）。數值以 `src/core/player.ts`、`src/core/monster.ts`、`src/data/` 為準，修改時請兩邊一起更新。
+> 本文件與程式碼同步（M1～M6 已完成）。數值以 `src/core/player.ts`、`src/core/monster.ts`、`src/data/` 為準，修改時請兩邊一起更新。
 
 ## 1. 專案願景與核心循環
 打造一款純網頁（Vite + TypeScript + HTML5 Canvas）的 **2D 俯視角魔物獵人動作刷寶遊戲**，16-bit 像素風。
@@ -34,16 +34,17 @@ mh2d-web/
     ├── types.ts                # 共用型別與介面定義
     ├── data/
     │   ├── materials.ts        # 素材定義表
-    │   ├── weapons.ts          # 武器升級樹與數值
-    │   └── monsters.ts         # 魔物原型、Rank 指數成長公式、掉落結算
+    │   ├── weapons.ts          # 武器類型、升級樹與數值
+    │   └── monsters.ts         # 魔物原型、招式表 (AttackDef)、Rank 指數成長公式、掉落結算
     ├── core/
     │   ├── engine.ts           # Hitstop、ScreenShake、粒子、刀光、衝擊波、火星、浮動傷害字
     │   ├── input.ts            # 鍵盤 + 滑鼠輸入（邏輯座標換算、瞄準模式）
-    │   ├── player.ts           # 玩家狀態機、移動、蓄力大劍、翻滾無敵幀、耐力、藥水
-    │   └── monster.ts          # 魔物 AI 狀態機、紅框預警、判定框；訓練木樁
+    │   ├── player.ts           # 玩家狀態機、移動、三種武器動作（大劍/雙劍/大錘）、翻滾無敵幀、耐力、藥水
+    │   └── monster.ts          # 資料驅動的魔物 AI 狀態機、5 種預警形狀、判定框、暈眩；訓練木樁
     ├── art/
     │   ├── pixel.ts            # 點陣畫布（橢圓/多邊形/線段/自動描邊）、Bayer 抖色、光影色階、雜訊
-    │   ├── sprites.ts          # 獵人、大劍、魔物、木樁、藥水、素材圖示、影子
+    │   ├── sprites.ts          # 獵人、武器、木樁、藥水、素材圖示、影子
+    │   ├── monsters.ts         # 三隻魔物的像素圖產生器（各 8 種姿態）
     │   ├── arena.ts            # 火山鬥技場背景（地磚、刻紋、岩牆、岩漿調色盤循環、火盆）
     │   └── draw.ts             # 世界座標像素繪製（blit）、抖色圖樣、像素描邊文字
     ├── systems/
@@ -71,12 +72,15 @@ export interface MaterialDef {
   color: string;
 }
 
+export type WeaponType = 'greatsword' | 'dual' | 'hammer';
+
 export interface WeaponDef {
   id: string;
   name: string;
+  type: WeaponType;         // 武器類型，決定操作方式
   tier: number;
   baseDamage: number;       // 1 段蓄力基礎傷害
-  chargeMultipliers: [number, number, number]; // [1段, 2段, 3段] 倍率
+  chargeMultipliers: [number, number, number]; // 大劍/大錘：[1段, 2段, 3段] 蓄力倍率；雙劍：[1, 2, 3] 連段倍率
   swingArcRad: number;      // 揮擊扇形弧度
   swingRange: number;       // 揮擊距離 (px)
   cost: Record<string, number>; // 鍛造所需素材 { materialId: count }
@@ -84,13 +88,32 @@ export interface WeaponDef {
   color: string;            // 代表色
 }
 
+/** 魔物招式：所有招式都走 TELEGRAPH（填滿進度條）→ ATTACK → RECOVER */
+export interface AttackDef {
+  id: string;
+  name: string;
+  shape: 'line' | 'circle' | 'cone' | 'rain'; // 直線 / 圓形 / 扇形 / 多重落點
+  anchor: 'self' | 'target';                  // 預警中心：魔物自身 / 鎖定玩家位置
+  motion: 'none' | 'dash' | 'leap' | 'projectile';
+  minRange: number;  maxRange: number;        // 出招距離條件
+  weight: number;                             // 隨機權重
+  dmgMul: number;                             // 傷害倍率（乘上 Rank 攻擊力）
+  active: number;                             // ATTACK 判定持續秒數
+  length?: number; width?: number;            // line
+  radius?: number; arc?: number;              // circle / cone / rain 單點半徑
+  count?: number; spread?: number;            // rain：落點數量 / 散佈半徑
+}
+
 export interface MonsterDef {
   id: string;
   name: string;
+  title: string;            // 稱號（營地顯示）
+  unlockRank: number;       // 已解鎖 Rank 達到此值才能挑戰
   baseHp: number;
   baseDamage: number;
   radius: number;
   speed: number;
+  attacks: AttackDef[];
   drops: {
     materialId: string;
     min: number;
@@ -103,6 +126,7 @@ export interface MonsterDef {
 export interface SaveData {
   unlockedRank: number;
   currentRank: number;
+  selectedMonsterId: string; // 營地選擇的討伐對象
   equippedWeaponId: string;
   ownedWeaponIds: string[];
   inventory: Record<string, number>;
@@ -130,7 +154,7 @@ export interface HuntResult {
 
 ## 4. 玩法與數值規格
 
-### 4.1 操作配置（`PLAYER_TUNING`）
+### 4.1 操作配置（`PLAYER_TUNING`；以下攻擊說明為大劍，其他武器見 4.5）
 - **移動**：`WASD` 或方向鍵（8 方向正規化移動），速度 `230 px/s`。
 - **大劍攻擊**：按住 `滑鼠左鍵` 或 `J` 鍵蓄力，放開揮擊。
   - **1 段（0.0s ~ 0.45s）**：輕斬 ×1.0（白光），Hitstop `40ms`，Shake `4px`。
@@ -150,13 +174,15 @@ export interface HuntResult {
 - **暫停**：`Esc`（視窗失焦時自動暫停）；暫停選單可撤退（無懲罰）。
 
 ### 4.2 魔物 AI 狀態機與紅框預警（`MONSTER_TUNING`）
-開場 `IDLE 1.2s`，之後所有招式遵守 `CHASE → TELEGRAPH → ATTACK → RECOVER` 循環：
-1. **CHASE**：朝玩家移動至攻擊觸發距離（震地 `150px`、衝撞 `400px`，衝撞需至少相距 `120px`，否則改用震地）；追擊超過 `2.6s` 直接出招。
+開場 `IDLE 1.2s`，之後所有招式遵守 `CHASE → TELEGRAPH → ATTACK → RECOVER` 循環（招式內容由 `MonsterDef.attacks` 資料驅動，見 4.6）：
+1. **CHASE**：依權重預選下一招，朝玩家移動直到距離落在該招 `minRange ~ maxRange`；太近時改選其他符合距離的招式；追擊超過 `2.6s` 直接出招。
 2. **TELEGRAPH（前搖預警）**：固定停留 `0.85s ~ 1.1s`，在地面繪製**半透明紅色危險區**，內部有一條由 0% 填滿至 100% 的亮紅進度條，填滿瞬間轉入 `ATTACK`。
-   - **招式 A：直線衝撞** — 矩形預警（長 `420px + 半徑`、寬 `直徑 + 16px`），`0.25s` 內衝完全程；撞牆提早結束。
-   - **招式 B：圓形震地** — 自身周圍半徑 `165px` 圓形預警，判定 `0.22s`。
+   - 5 種預警形狀：**直線**（衝撞 / 火球）、**自身圓形**（震地 / 甩尾）、**目標圓形**（飛撲落點）、**多重落點**（落雷）、**扇形**（吐息 / 掃尾）。
+   - 預警方向與目標位置在 TELEGRAPH 開始時鎖定，之後不再追蹤玩家。
+   - 所有招式的 ATTACK 判定時間 ≤ `0.28s`，確保「紅條填滿瞬間翻滾」的 0.35s 無敵幀能完整覆蓋。
 3. **ATTACK（判定）**：僅在 `ATTACK` 期間開啟 Hurtbox，每招最多命中一次；若玩家不在 `i-frame` 內則扣血並給予擊退。衝撞以本幀掃過的線段判定，避免高速穿隧。
 4. **RECOVER（破綻喘氣）**：強制原地發呆 `1.5s`（頭上顯示「破綻！」、剩餘時間條、蒸氣），此期間玩家攻擊視為**弱點命中（1.35x 傷害，金色大字）**。之後短暫 `IDLE 0.25s` 再追擊。
+5. **暈眩**：大錘命中會累積暈眩值，達門檻（初始 100，每次暈眩後 ×1.6）時魔物立即進入 `2.5s` 的 RECOVER（顯示「暈眩！」），同樣視為破綻。
 - 衝撞速度刻意設快：**在紅條填滿瞬間按翻滾即可完整躲過**（自動化測試 13/13）。
 
 ### 4.3 無限升階公式（Rank N, N ≥ 1）
@@ -171,24 +197,51 @@ const dropBonusMultiplier = 1 + (rank - 1) * 0.25; // 高階素材掉落量增�
 - 營地可自由選擇任一已解鎖 Rank。
 
 ### 4.4 初始資料表
-- **素材 (`materials.ts`)**：
-  1. `scale` — 魔物鱗片（白，常見）
-  2. `claw` — 銳利魔爪（綠，中階）
-  3. `plate` — 逆鱗（金，稀有，Rank 2+ 掉落率提升）
-- **武器 (`weapons.ts`)**：揮擊弧度皆為 120°，倍率皆為 `[1.0, 1.8, 3.0]`；須依序鍛造（升級樹）。
+- **素材 (`materials.ts`)**：每隻魔物 3 種（常見 / 中階 / 稀有）。
 
-  | id | 名稱 | 基礎傷害 | 射程 | 鍛造素材 | 前置 |
-  | --- | --- | --- | --- | --- | --- |
-  | `iron_gs` | 鐵製大劍 | 40 | 120px | 初始擁有 | — |
-  | `bone_gs` | 龍骨大劍 | 75 | 125px | 鱗片×3、魔爪×1 | `iron_gs` |
-  | `rath_gs` | 蒼火龍大劍 | 140 | 130px | 鱗片×5、魔爪×3、逆鱗×1 | `bone_gs` |
-  | `elder_gs` | 滅盡大劍 | 260 | 138px | 鱗片×10、魔爪×6、逆鱗×3 | `rath_gs` |
+  | 魔物 | 常見 | 中階 | 稀有 |
+  | --- | --- | --- | --- |
+  | 熔岩鬥獸 | `scale` 魔物鱗片 | `claw` 銳利魔爪 | `plate` 逆鱗 |
+  | 迅雷牙獸 | `fur` 雷狼毛 | `shell` 蓄電殼 | `jewel` 雷光玉 |
+  | 蒼火龍 | `wscale` 火龍鱗 | `sac` 火炎袋 | `ruby` 火龍紅玉 |
 
-- **魔物 (`monsters.ts`)**：
-  1. `wyvern_alpha` — 熔岩鬥獸（`baseHp: 450`、`baseDamage: 20`、`radius: 46`、`speed: 120`）
-     - 招式 A：直線紅框衝撞；招式 B：自身周圍圓形震地。
-     - 掉落：鱗片 2～4（100%）、魔爪 1～2（60%，每階 +10%）、逆鱗 1（15%，每階 +30%）。
+- **武器 (`weapons.ts`)**：三種類型各有一把初始武器（`iron_*`），其餘須依升級樹鍛造。
+
+  | id | 類型 | 名稱 | 基礎傷害 | 射程 | 鍛造素材 | 前置 |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | `iron_gs` | 大劍 | 鐵製大劍 | 40 | 120px | 初始擁有 | — |
+  | `bone_gs` | 大劍 | 龍骨大劍 | 75 | 125px | 鱗片×3、魔爪×1 | `iron_gs` |
+  | `rath_gs` | 大劍 | 蒼火龍大劍 | 140 | 130px | 火龍鱗×4、火炎袋×2、逆鱗×1 | `bone_gs` |
+  | `elder_gs` | 大劍 | 滅盡大劍 | 260 | 138px | 鱗片×10、逆鱗×3、雷光玉×2、火龍紅玉×2 | `rath_gs` |
+  | `iron_db` | 雙劍 | 鐵製雙劍 | 14 | 95px | 初始擁有 | — |
+  | `thunder_db` | 雙劍 | 迅雷雙刃 | 30 | 100px | 雷狼毛×4、蓄電殼×2 | `iron_db` |
+  | `blaze_db` | 雙劍 | 蒼焰雙牙 | 56 | 105px | 火龍鱗×4、火炎袋×2、雷光玉×1 | `thunder_db` |
+  | `iron_hm` | 大錘 | 鐵製大錘 | 45 | 105px | 初始擁有 | — |
+  | `magma_hm` | 大錘 | 熔岩碎錘 | 88 | 110px | 鱗片×4、魔爪×2、逆鱗×1 | `iron_hm` |
+  | `thunder_hm` | 大錘 | 雷鳴巨錘 | 160 | 115px | 雷狼毛×5、蓄電殼×3、雷光玉×2 | `magma_hm` |
+
+- **魔物 (`monsters.ts`)**：見 4.6。
 - **玩家**：體力 100、耐力 100、藥水 5。
+
+### 4.5 武器類型
+| 類型 | 操作 | 特色 |
+| --- | --- | --- |
+| **大劍** | 按住蓄力（移動極慢）、放開揮擊；1/2/3 段 ×1.0 / 1.8 / 3.0 | 單發最高、需抓破綻蓄滿；頓幀 40/60/90ms |
+| **雙劍** | 點擊或按住連擊：第 1、2 段 100° 快斬（各 0.2s）、第 3 段 360° 迴旋（0.32s）；倍率 ×1.0 / 1.0 / 1.6 | 出手最快、可邊攻擊邊移動（50% 速度）；頓幀短（25ms） |
+| **大錘** | 按住蓄力時可用 70% 速度移動；1 段上撈、2 段下砸、3 段**範圍重擊**（前方半徑 110px 圓形）；倍率 ×1.0 / 1.6 / 2.6 | 每擊累積暈眩值（15 / 25 / 50），可讓魔物暈眩；3 段頓幀 100ms、震動 14px |
+
+- 翻滾、藥水、耐力、受擊規則三種武器共用；攻擊判定後的後搖皆可用翻滾取消。
+- HUD 底部操作提示依裝備的武器類型切換。
+
+### 4.6 魔物圖鑑（Rank 公式同 4.3）
+| 魔物 | 解鎖 | 體力 / 攻擊 | 半徑 / 速度 | 招式 |
+| --- | --- | --- | --- | --- |
+| **熔岩鬥獸** `wyvern_alpha` | Rank 1 | 450 / 20 | 46 / 120 | 直線衝撞（長 420、0.25s）、自身震地（半徑 165） |
+| **迅雷牙獸** `thunder_wolf` | Rank 3 | 380 / 16 | 38 / 190 | 飛撲（距離 140～380、鎖定玩家位置、半徑 85 落點）、落雷（任意距離、5 個半徑 55 落點，其中 1 個在玩家腳下）、掃尾（近身、220° 扇形、半徑 150） |
+| **蒼火龍** `azure_rath` | Rank 5 | 520 / 22 | 50 / 110 | 火球（直線長 620、寬 44，0.28s 飛完）、火焰吐息（70° 扇形、半徑 320、0.28s）、低空衝撞（長 420）、甩尾（自身半徑 130） |
+
+- 掉落：常見素材 2～4（100%）；中階 1～2（55～60%，每階 +10%）；稀有 1（8～15%，每階 +20～30%）。實際數值見 `monsters.ts`。
+- 營地可在已解鎖的魔物之間選擇討伐對象；擊敗任一魔物的當前最高 Rank 都會解鎖下一階。
 
 ---
 
@@ -255,7 +308,25 @@ const dropBonusMultiplier = 1 + (rank - 1) * 0.25; // 高階素材掉落量增�
   - [x] 紅框預警、蓄力光圈、弱點金字在新美術下仍一眼可辨。
   - [x] M1～M4 自動化驗收全部重新通過；單幀繪製 < 2ms。
 
+### Milestone 6：魔物與武器多樣性 ✅
+- **任務**：
+  - 魔物 AI 改為資料驅動（`AttackDef`），支援 5 種預警形狀與 4 種動作（不動 / 衝刺 / 跳躍 / 飛行彈）。
+  - 新增魔物「迅雷牙獸」「蒼火龍」與其 6 種專屬素材；三隻魔物各有獨立像素外觀與 8 種姿態，以及專屬特效（落雷、火球、火焰）。
+  - 新增武器類型「雙劍」「大錘」（各 3 把）與暈眩系統；大劍新增依賴新素材的升級路線。
+  - 營地新增討伐對象選擇；鍛造台依武器類型分頁；HUD 操作提示依武器切換。
+  - 存檔新增 `selectedMonsterId`，舊存檔自動補上新的初始武器與預設魔物。
+- **驗收標準**：
+  - [x] 三隻魔物外觀與招式明顯不同，所有招式都先顯示填滿進度條的紅框，填滿前不造成傷害。
+  - [x] 每一種新招式在紅條填滿瞬間翻滾皆可迴避（自動化測試）。
+  - [x] 已解鎖 Rank 3 / 5 時可在營地選擇迅雷牙獸 / 蒼火龍，各自掉落專屬素材。
+  - [x] 三種武器手感明顯不同：大劍蓄力、雙劍按住自動連段且第 3 段迴旋、大錘可邊移動邊蓄力且 3 段為範圍重擊。
+  - [x] 大錘累積暈眩值後魔物進入 2.5s 暈眩，此時命中為金色弱點傷害。
+  - [x] 鍛造台 10 把武器皆可依升級樹鍛造與裝備；舊存檔載入不壞且自動擁有三把初始武器。
+  - [x] M1～M5 自動化驗收全部重新通過。
+- **驗收結果**（`tests` 自動化）：三隻魔物各 50 秒、共 48 招，玩家受傷 0 次、0 次在 ATTACK 外造成傷害；雙劍按住 1.6s 自動打出 1→2→3 段、攻擊中可移動；大錘蓄力中移動 160px、3 段範圍重擊頓幀 100ms、第 2 次重擊打出暈眩；10 把武器全部鍛造成功並於重新整理後保留；舊存檔自動補上 3 把初始武器。
+
 ---
 
 ## 7. 已知待調整
-- **後期防禦跟不上**：魔物攻擊隨 Rank 指數成長，但玩家體力固定 100、武器只到 Tier 4。Rank 8 魔物一招 64、Rank 10 一招 88，約 Rank 8～10 起循環難以延續；可考慮防具或武器附帶體力加成、可無限強化的裝備等級。
+- **後期防禦跟不上**：魔物攻擊隨 Rank 指數成長，但玩家體力固定 100、各類武器有最高階。Rank 8 熔岩鬥獸一招 64、Rank 10 一招 88，約 Rank 8～10 起循環難以延續；可考慮防具或武器附帶體力加成、可無限強化的裝備等級。
+- **音效**：目前完全沒有聲音；可用 Web Audio 即時合成，維持零外部檔案。

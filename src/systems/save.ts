@@ -1,6 +1,7 @@
 // localStorage 讀寫與重置
 import type { SaveData } from '../types';
-import { STARTER_WEAPON_ID, WEAPONS } from '../data/weapons';
+import { STARTER_WEAPON_ID, STARTER_WEAPON_IDS, WEAPONS } from '../data/weapons';
+import { MONSTERS, DEFAULT_MONSTER_ID } from '../data/monsters';
 import { MATERIALS } from '../data/materials';
 
 export const SAVE_KEY = 'mh2d-web.save.v1';
@@ -9,9 +10,10 @@ export function defaultSave(): SaveData {
   return {
     unlockedRank: 1,
     currentRank: 1,
+    selectedMonsterId: DEFAULT_MONSTER_ID,
     equippedWeaponId: STARTER_WEAPON_ID,
-    ownedWeaponIds: [STARTER_WEAPON_ID],
-    inventory: { scale: 0, claw: 0, plate: 0 },
+    ownedWeaponIds: [...STARTER_WEAPON_IDS],
+    inventory: Object.fromEntries(Object.keys(MATERIALS).map((k) => [k, 0])),
   };
 }
 
@@ -29,8 +31,8 @@ export function sanitize(raw: unknown): SaveData {
   const owned = Array.isArray(r.ownedWeaponIds)
     ? r.ownedWeaponIds.filter((id): id is string => typeof id === 'string' && validIds.has(id))
     : [];
-  if (!owned.includes(STARTER_WEAPON_ID)) owned.unshift(STARTER_WEAPON_ID);
-  const ownedUnique = [...new Set(owned)];
+  // 舊存檔遷移：自動補上所有初始武器
+  const ownedUnique = [...new Set([...STARTER_WEAPON_IDS, ...owned])];
   const equipped =
     typeof r.equippedWeaponId === 'string' && ownedUnique.includes(r.equippedWeaponId)
       ? r.equippedWeaponId
@@ -41,7 +43,10 @@ export function sanitize(raw: unknown): SaveData {
       if (MATERIALS[k]) inventory[k] = int(v, 0, 0);
     }
   }
-  return { unlockedRank, currentRank, equippedWeaponId: equipped, ownedWeaponIds: ownedUnique, inventory };
+  // 已解鎖才可選擇；否則回到預設魔物
+  const mid = typeof r.selectedMonsterId === 'string' ? r.selectedMonsterId : DEFAULT_MONSTER_ID;
+  const selectedMonsterId = MONSTERS[mid] && MONSTERS[mid].unlockRank <= unlockedRank ? mid : DEFAULT_MONSTER_ID;
+  return { unlockedRank, currentRank, selectedMonsterId, equippedWeaponId: equipped, ownedWeaponIds: ownedUnique, inventory };
 }
 
 export function loadSave(): SaveData {

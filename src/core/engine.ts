@@ -45,6 +45,7 @@ interface Slash {
   x: number; y: number; angle: number; arc: number; range: number;
   life: number; maxLife: number; color: string; level: number;
 }
+interface Bolt { x: number; y: number; life: number; seed: number }
 interface Ring {
   x: number; y: number; r0: number; r1: number; life: number; maxLife: number; color: string;
 }
@@ -62,8 +63,10 @@ export class Engine {
   texts: FloatText[] = [];
   slashes: Slash[] = [];
   rings: Ring[] = [];
+  bolts: Bolt[] = [];
 
   reset() {
+    this.bolts = [];
     this.hitstopMs = 0;
     this.shakeAmp = 0;
     this.shakeTime = 0;
@@ -114,6 +117,19 @@ export class Engine {
     }
   }
 
+  /** 落雷：從畫面上方劈到 (x, y) */
+  bolt(x: number, y: number) {
+    this.bolts.push({ x, y, life: 0.22, seed: Math.random() * 1000 });
+  }
+
+  /** 火焰粒子：沿 angle 以 speed 飛行 life 秒，顏色由白黃轉橘紅 */
+  flame(x: number, y: number, angle: number, speed: number, life: number) {
+    this.particles.push({
+      x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, life, maxLife: life,
+      size: 8 + Math.random() * 8, color: '#flame', drag: 0.6,
+    });
+  }
+
   ring(x: number, y: number, r0: number, r1: number, color: string, dur = 0.35) {
     this.rings.push({ x, y, r0, r1, life: dur, maxLife: dur, color });
   }
@@ -128,8 +144,8 @@ export class Engine {
     this.texts.push({ x, y, text, life: 1.1, maxLife: 1.1, big, color });
   }
 
-  slash(x: number, y: number, angle: number, arc: number, range: number, level: number) {
-    const color = level === 3 ? '#ff4040' : level === 2 ? '#ffd23f' : '#ffffff';
+  slash(x: number, y: number, angle: number, arc: number, range: number, level: number, colorOverride?: string) {
+    const color = colorOverride ?? (level === 3 ? '#ff4040' : level === 2 ? '#ffd23f' : '#ffffff');
     this.slashes.push({ x, y, angle, arc, range, life: 0.2, maxLife: 0.2, color, level });
   }
 
@@ -165,6 +181,8 @@ export class Engine {
     this.texts = this.texts.filter((t) => t.life > 0);
     for (const s of this.slashes) s.life -= dt;
     this.slashes = this.slashes.filter((s) => s.life > 0);
+    for (const b of this.bolts) b.life -= dt;
+    this.bolts = this.bolts.filter((b) => b.life > 0);
     for (const r of this.rings) r.life -= dt;
     this.rings = this.rings.filter((r) => r.life > 0);
   }
@@ -228,10 +246,32 @@ export class Engine {
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
+    // 落雷（鋸齒閃電）
+    for (const b of this.bolts) {
+      const k = b.life / 0.22;
+      let x = b.x, y = b.y - 520;
+      let seed = b.seed;
+      const rnd = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
+      for (const [col, w] of [['#4aa8ff', 14], ['#e0f6ff', 6]] as const) {
+        x = b.x; y = b.y - 520; seed = b.seed;
+        ctx.strokeStyle = col;
+        ctx.lineWidth = w * (0.5 + k * 0.5);
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        while (y < b.y) {
+          y = Math.min(b.y, y + 30 + rnd() * 30);
+          x = b.x + (rnd() - 0.5) * 50 * (1 - (y - (b.y - 520)) / 520 * 0.8);
+          ctx.lineTo(Math.round(x / 2) * 2, Math.round(y / 2) * 2);
+        }
+        ctx.stroke();
+      }
+    }
     for (const p of this.particles) {
       const k = Math.max(0, p.life / p.maxLife);
       ctx.globalAlpha = k > 0.35 ? 1 : k / 0.35;
-      ctx.fillStyle = p.color;
+      ctx.fillStyle = p.color === '#flame'
+        ? (k > 0.75 ? '#fff1a8' : k > 0.5 ? '#ffd25a' : k > 0.25 ? '#ff7a1a' : '#b33a10')
+        : p.color;
       const sz = Math.max(2, Math.round(p.size / 2) * 2);
       ctx.fillRect(Math.round(p.x / 2) * 2, Math.round(p.y / 2) * 2, sz, sz);
     }
