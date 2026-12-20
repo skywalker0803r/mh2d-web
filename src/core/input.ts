@@ -1,7 +1,7 @@
 // 鍵盤 + 滑鼠輸入（邏輯座標）
 import { VIEW_W, VIEW_H } from './engine';
 
-export type AimMode = 'mouse' | 'keyboard';
+export type AimMode = 'mouse' | 'keyboard' | 'touch';
 
 export class Input {
   private down = new Set<string>();
@@ -35,39 +35,60 @@ export class Input {
       if (this.mouseDown) this.mouseReleased = true;
       this.mouseDown = false;
     });
-    canvas.addEventListener('mousemove', (e) => this.setMouse(e));
-    canvas.addEventListener('mousedown', (e) => {
-      if (e.button !== 0) return;
+    // 只接受真正的滑鼠（觸控點擊畫布不會被當成滑鼠攻擊）
+    canvas.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') this.setMouse(e); });
+    canvas.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'mouse' || e.button !== 0) return;
       this.setMouse(e);
       this.mouseDown = true;
       this.mousePressed = true;
       this.aimMode = 'mouse';
     });
-    window.addEventListener('mouseup', (e) => {
-      if (e.button !== 0) return;
+    window.addEventListener('pointerup', (e) => {
+      if (e.pointerType !== 'mouse' || e.button !== 0) return;
       if (this.mouseDown) this.mouseReleased = true;
       this.mouseDown = false;
     });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   }
 
-  private setMouse(e: MouseEvent) {
+  private setMouse(e: MouseEvent | PointerEvent) {
     const r = this.canvas.getBoundingClientRect();
     this.mouseX = ((e.clientX - r.left) / r.width) * VIEW_W;
     this.mouseY = ((e.clientY - r.top) / r.height) * VIEW_H;
+  }
+
+  // ── 觸控虛擬輸入 ──
+  stickX = 0;
+  stickY = 0;
+  setStick(x: number, y: number) {
+    this.stickX = x;
+    this.stickY = y;
+  }
+  /** 虛擬按鍵（觸控按鈕）：與鍵盤共用 pressed / released 流程 */
+  virtualDown(code: string) {
+    if (!this.down.has(code)) this.pressed.add(code);
+    this.down.add(code);
+    if (code === 'TouchAttack') this.aimMode = 'touch';
+  }
+  virtualUp(code: string) {
+    if (this.down.delete(code)) this.released.add(code);
   }
 
   isDown(k: string) { return this.down.has(k); }
   wasPressed(k: string) { return this.pressed.has(k); }
 
   /** 攻擊鍵（左鍵或 J）是否按住 */
-  get attackHeld() { return this.mouseDown || this.down.has('KeyJ'); }
-  get attackPressed() { return this.mousePressed || this.pressed.has('KeyJ'); }
+  get attackHeld() { return this.mouseDown || this.down.has('KeyJ') || this.down.has('TouchAttack'); }
+  get attackPressed() { return this.mousePressed || this.pressed.has('KeyJ') || this.pressed.has('TouchAttack'); }
   get attackReleased() {
-    return (this.mouseReleased || this.released.has('KeyJ')) && !this.attackHeld;
+    return (this.mouseReleased || this.released.has('KeyJ') || this.released.has('TouchAttack')) && !this.attackHeld;
   }
 
   moveVector() {
+    // 觸控搖桿優先（死區 15%，超過即全速移動）
+    const sl = Math.hypot(this.stickX, this.stickY);
+    if (sl > 0.15) return { x: this.stickX / sl, y: this.stickY / sl };
     let x = 0, y = 0;
     if (this.down.has('KeyA') || this.down.has('ArrowLeft')) x -= 1;
     if (this.down.has('KeyD') || this.down.has('ArrowRight')) x += 1;
@@ -87,6 +108,7 @@ export class Input {
 
   clearAll() {
     this.down.clear();
+    this.stickX = this.stickY = 0;
     this.endStep();
     this.mouseDown = false;
   }

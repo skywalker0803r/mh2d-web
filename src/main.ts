@@ -6,6 +6,7 @@ import { getSprites } from './art/sprites';
 import { PX } from './art/draw';
 import { Engine, VIEW_W, VIEW_H, ARENA } from './core/engine';
 import { Input } from './core/input';
+import { TouchControls } from './core/touch';
 import { Player } from './core/player';
 import { Monster, TrainingDummy } from './core/monster';
 import { Hud } from './ui/hud';
@@ -35,6 +36,7 @@ class Game {
   save: SaveData = loadSave();
   engine = new Engine();
   input: Input;
+  touch: TouchControls;
   hud: Hud;
   hunt: Hunt | null = null;
   paused = false;
@@ -57,6 +59,11 @@ class Game {
     getSprites();
     this.bgFrames = buildArena({ cx: ARENA.cx / PX, cy: ARENA.cy / PX, r: ARENA.r / PX });
     this.input = new Input(canvas);
+    this.touch = new TouchControls(
+      this.input,
+      () => { if (this.phase === 'HUNT' && this.hunt && !this.hunt.ending) this.setPaused(true); },
+      () => this.checkOrientation(),
+    );
     this.hud = new Hud({
       setRank: (r) => this.setRank(r),
       selectMonster: (id) => this.selectMonster(id),
@@ -88,10 +95,35 @@ class Game {
     window.addEventListener('blur', () => {
       if (this.phase === 'HUNT' && this.hunt && !this.hunt.ending) this.setPaused(true);
     });
-    window.addEventListener('resize', () => this.fit());
+    window.addEventListener('resize', () => { this.fit(); this.checkOrientation(); });
+    window.addEventListener('orientationchange', () => setTimeout(() => { this.fit(); this.checkOrientation(); }, 150));
+    // 全螢幕（支援的瀏覽器會同時鎖定橫向）
+    const fsBtn = document.getElementById('btn-fullscreen')!;
+    if (document.fullscreenEnabled) fsBtn.classList.remove('hidden');
+    fsBtn.addEventListener('click', async () => {
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else {
+          await document.documentElement.requestFullscreen();
+          const so = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
+          await so.lock?.('landscape').catch(() => undefined);
+        }
+      } catch { /* 不支援就略過 */ }
+    });
+    document.addEventListener('fullscreenchange', () => {
+      fsBtn.textContent = document.fullscreenElement ? '離開全螢幕' : '全螢幕';
+      setTimeout(() => this.fit(), 100);
+    });
     this.fit();
     this.toCamp();
     requestAnimationFrame((t) => this.frame(t));
+  }
+
+  /** 觸控裝置直拿：顯示轉向提示，戰鬥中自動暫停 */
+  private checkOrientation() {
+    const portrait = this.touch?.enabled && window.innerHeight > window.innerWidth;
+    document.body.classList.toggle('portrait-touch', !!portrait);
+    if (portrait && this.phase === 'HUNT' && this.hunt && !this.hunt.ending && !this.paused) this.setPaused(true);
   }
 
   private fit() {
@@ -114,6 +146,7 @@ class Game {
     this.hud.hideAllScreens();
     this.hud.hideBanner();
     this.hud.show('hud', false);
+    this.touch.show(false);
     this.hud.renderCamp(this.save);
     this.hud.show('camp', true);
   }
@@ -139,6 +172,7 @@ class Game {
     this.engine.reset();
     this.hud.hideAllScreens();
     this.hud.show('hud', false);
+    this.touch.show(false);
     this.hud.renderForge(this.save, msg, color);
     this.hud.show('forge', true);
   }
@@ -188,6 +222,8 @@ class Game {
     this.input.enabled = true;
     this.hud.hideAllScreens();
     this.hud.show('hud', true);
+    this.touch.show(true);
+    this.checkOrientation();
     this.hud.setupHunt(target, rank, getWeapon(this.save.equippedWeaponId));
     this.canvas.focus();
   }
@@ -216,6 +252,7 @@ class Game {
   setPaused(p: boolean) {
     if (this.phase !== 'HUNT') return;
     this.paused = p;
+    this.touch.show(!p);
     this.hud.show('pause', p);
     const quit = document.getElementById('pause-quit')!;
     quit.textContent = this.hunt?.training ? '返回營地' : '撤退回營地';
@@ -257,6 +294,7 @@ class Game {
   private showResult() {
     const h = this.hunt!;
     this.phase = 'RESULT';
+    this.touch.show(false);
     this.input.enabled = false;
     this.hud.hideBanner();
     this.hud.renderResult(h.result!, this.save.unlockedRank);
@@ -334,6 +372,7 @@ class Game {
       }
       if (this.hunt) {
         const h = this.hunt;
+        this.touch.setPotions(h.player.potions);
         this.hud.updateHunt(h.player, (h.monster ?? h.dummy)!, h.dummy ? { total: h.dummy.totalDamage, last: h.dummy.lastHit, stun: h.dummy.stun } : undefined);
       }
     } else if (this.phase !== 'HUNT') {

@@ -132,6 +132,14 @@ export class Player {
     const mv = input.moveVector();
     const moving = mv.x !== 0 || mv.y !== 0;
     const mouseAngle = Math.atan2(input.mouseY - this.pos.y, input.mouseX - this.pos.x);
+    // 觸控自動朝向：最近的目標
+    this.autoAngle = null;
+    let best = Infinity;
+    for (const t of targets) {
+      if (t.hp <= 0) continue;
+      const d = Math.hypot(t.pos.x - this.pos.x, t.pos.y - this.pos.y);
+      if (d < best) { best = d; this.autoAngle = Math.atan2(t.pos.y - this.pos.y, t.pos.x - this.pos.x); }
+    }
 
     // ── 翻滾（可取消 IDLE / MOVE / CHARGE / 後搖 / HEAL） ──
     if (input.wasPressed('Space') && this.canDodge()) {
@@ -169,6 +177,7 @@ export class Player {
       } else {
         this.chargeTime = 0;
         this.setState('CHARGE');
+        this.faceInput(input, mv, moving, mouseAngle);
       }
     }
 
@@ -192,8 +201,7 @@ export class Player {
         const csp = type === 'hammer' ? T.speed * HAMMER_TUNING.chargeMoveMul : T.chargeMoveSpeed;
         this.vel.x = mv.x * csp;
         this.vel.y = mv.y * csp;
-        if (input.aimMode === 'mouse') this.facing = mouseAngle;
-        else if (moving) this.facing = Math.atan2(mv.y, mv.x);
+        this.faceInput(input, mv, moving, mouseAngle);
         if (input.attackReleased || !input.attackHeld) this.release(engine);
         break;
       }
@@ -272,9 +280,13 @@ export class Player {
     clampToArena(this.pos, this.radius);
   }
 
+  /** 觸控模式下自動朝向的角度（最近目標），由 update 計算 */
+  private autoAngle: number | null = null;
+
   private faceInput(input: Input, mv: Vec2, moving: boolean, mouseAngle: number) {
     if (input.aimMode === 'mouse') this.facing = mouseAngle;
     else if (moving) this.facing = Math.atan2(mv.y, mv.x);
+    else if (input.aimMode === 'touch' && this.autoAngle !== null) this.facing = this.autoAngle;
   }
 
   private startCombo(step: 1 | 2 | 3) {

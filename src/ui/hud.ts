@@ -310,7 +310,7 @@ export class Hud {
     $('potion-count').textContent = String(player.potions);
     $('boss-fill').style.width = `${(target.hp / target.maxHp) * 100}%`;
     if (dummyInfo) {
-      $('dummy-stats').innerHTML = `上一擊 <span style="color:var(--gold)">${dummyInfo.last}</span><br>累計 ${dummyInfo.total}${dummyInfo.stun ? `<br>暈眩值 ${dummyInfo.stun}` : ''}<br><span style="color:var(--muted)">Esc 返回營地</span>`;
+      $('dummy-stats').innerHTML = `上一擊 <span style="color:var(--gold)">${dummyInfo.last}</span><br>累計 ${dummyInfo.total}${dummyInfo.stun ? `<br>暈眩值 ${dummyInfo.stun}` : ''}<br><span style="color:var(--muted)">Esc／暫停 返回營地</span>`;
     }
   }
 
