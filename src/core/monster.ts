@@ -1,7 +1,7 @@
 // 資料驅動的魔物 AI 狀態機、5 種紅框預警、判定框、暈眩；以及訓練用木樁
 import { t } from '../i18n';
 import type { MonsterDef, MonsterState, Vec2, HitTarget, AttackDef } from '../types';
-import { Engine, ARENA, clampToArena, angleDiff } from './engine';
+import { Engine, ARENA, clampToArena, clampTarget, angleDiff, getBounds, camera } from './engine';
 import { getSprites } from '../art/sprites';
 import { getMonsterArt } from '../art/monsters';
 import { blit, ditherPattern, pixelText, PX } from '../art/draw';
@@ -56,6 +56,24 @@ export class Monster implements HitTarget {
   stats = { attacks: 0, damageOutsideAttack: 0, stuns: 0, byAttack: {} as Record<string, number> };
   readonly name: string;
 
+  // ── 開放世界 ──
+  /** 是否已注意到玩家（未注意時由 roam() 在家附近遊蕩） */
+  aggro = true;
+  /** 家（大型魔物的空地中心 / 小怪群的位置） */
+  home: Vec2;
+  roamRadius = 220;
+  private wander: Vec2 | null = null;
+  private wanderWait = 0;
+  /** 小怪：顯示頭上血條、不顯示招式名稱 */
+  readonly isMob: boolean;
+  /** 已處理死亡（掉落、統計） */
+  deathHandled = false;
+  /** 死亡經過時間（屍體淡出用） */
+  deadTime = 0;
+  /** 小地圖：玩家看過、最後看到的位置 */
+  seen = false;
+  lastSeen: Vec2 | null = null;
+
   constructor(public def: MonsterDef, public rank: number, x = ARENA.cx, y = ARENA.cy - 150) {
     const s = scaledMonsterStats(def, rank);
     this.pos = { x, y };
@@ -66,6 +84,59 @@ export class Monster implements HitTarget {
     this.name = def.name;
     this.attack = this.next = def.attacks[0];
     this.pickNext(Infinity);
+    this.home = { x, y };
+    this.isMob = def.id.startsWith('mob_');
+  }
+
+  /** 未注意到玩家：在家附近慢慢走、停一下、再走 */
+  roam(dt: number) {
+    this.stateTime += dt;
+    if (this.flash > 0) this.flash -= dt;
+    if (this.hp <= 0) return;
+    if (this.wanderWait > 0) {
+      this.wanderWait -= dt;
+      if (this.state !== 'IDLE') this.setState('IDLE');
+      return;
+    }
+    if (!this.wander) {
+      const a = Math.random() * Math.PI * 2, r = Math.random() * this.roamRadius;
+      this.wander = { x: this.home.x + Math.cos(a) * r, y: this.home.y + Math.sin(a) * r };
+    }
+    const dx = this.wander.x - this.pos.x, dy = this.wander.y - this.pos.y;
+    const d = Math.hypot(dx, dy);
+    if (d < 12) {
+      this.wander = null;
+      this.wanderWait = 1 + Math.random() * 2.5;
+      return;
+    }
+    if (this.state !== 'CHASE') this.setState('CHASE');
+    this.facing = Math.atan2(dy, dx);
+    const sp = this.speed * 0.4;
+    this.pos.x += (dx / d) * sp * dt;
+    this.pos.y += (dy / d) * sp * dt;
+    // 卡在障礙物上就換個目的地
+    if (clampToArena(this.pos, this.radius) && Math.random() < dt * 2) this.wander = null;
+  }
+
+  /** 注意到玩家：短暫停頓（吼叫）後開始戰鬥 */
+  wake() {
+    if (this.aggro || this.hp <= 0) return;
+    this.aggro = true;
+    this.idleDur = this.isMob ? 0.35 : 0.7;
+    this.setState('IDLE');
+    if (!this.isMob) sfx.growl(this.def.id);
+  }
+
+  /** 玩家跑遠：放棄追擊、回家附近遊蕩（只在沒有出招時） */
+  calm(): boolean {
+    if (!this.aggro || this.hp <= 0) return false;
+    if (this.state !== 'IDLE' && this.state !== 'CHASE') return false;
+    this.aggro = false;
+    this.wander = { ...this.home };
+    this.wanderWait = 0;
+    this.silence();
+    this.setState('IDLE');
+    return true;
   }
 
   isExposed() { return this.state === 'RECOVER'; }
@@ -186,7 +257,7 @@ export class Monster implements HitTarget {
     this.facing = Math.atan2(dy, dx);
     this.atkOrigin = { x: this.pos.x, y: this.pos.y };
     this.atkTarget = { x: player.pos.x, y: player.pos.y };
-    clampToArena(this.atkTarget, (a.radius ?? 40) * 0.5);
+    clampTarget(this.atkTarget, (a.radius ?? 40) * 0.5);
     if (a.shape === 'rain') {
       this.rainPts = [{ ...this.atkTarget }];
       const n = a.count ?? 5;
@@ -194,7 +265,7 @@ export class Monster implements HitTarget {
         const ang = (i / (n - 1)) * Math.PI * 2 + Math.random() * 0.8;
         const rr = (a.spread ?? 160) * (0.55 + Math.random() * 0.45);
         const p = { x: this.atkTarget.x + Math.cos(ang) * rr, y: this.atkTarget.y + Math.sin(ang) * rr };
-        clampToArena(p, (a.radius ?? 50) * 0.6);
+        clampTarget(p, (a.radius ?? 50) * 0.6);
         this.rainPts.push(p);
       }
     }
@@ -358,7 +429,7 @@ export class Monster implements HitTarget {
       lift = Math.sin(Math.PI * Math.min(1, k)) * MONSTER_TUNING.leapHeight;
     }
     const feet = (art.feetY - art.center[1]) * PX;
-    blit(ctx, S.shadowL, x, y + feet, { ay: 0.5, alpha: lift > 0 ? 0.6 : 1 });
+    blit(ctx, this.isMob ? S.shadowS : S.shadowL, x, y + feet, { ay: 0.5, alpha: lift > 0 ? 0.6 : 1 });
     if (this.state === 'RECOVER' && this.hp > 0) {
       ctx.strokeStyle = this.stunned ? (Math.floor(time * 8) % 2 ? '#ffe14a' : '#ffffff') : Math.floor(time * 8) % 2 ? '#ffd23f' : '#b8901f';
       ctx.lineWidth = 4;
@@ -411,7 +482,19 @@ export class Monster implements HitTarget {
   drawOverlay(ctx: CanvasRenderingContext2D, time: number) {
     if (this.hp <= 0) return;
     const x = this.pos.x;
-    const y = Math.max(this.pos.y, 230); // 不要被上方 HUD 擋住
+    if (this.isMob) {
+      // 小怪：受傷後顯示小血條；預警時只顯示驚嘆號
+      if (this.hp < this.maxHp) {
+        const w = 44, top = this.pos.y - this.radius - 30;
+        ctx.fillStyle = '#1a1222';
+        ctx.fillRect(Math.round(x - w / 2 - 2), Math.round(top - 2), w + 4, 8);
+        ctx.fillStyle = '#e4402a';
+        ctx.fillRect(Math.round(x - w / 2), Math.round(top), Math.round((w * this.hp) / this.maxHp), 4);
+      }
+      if (this.state === 'TELEGRAPH') pixelText(ctx, '!', x, this.pos.y - this.radius - 40 + (Math.floor(time * 12) % 2) * 3, 32, '#ff3b2a');
+      return;
+    }
+    const y = Math.max(this.pos.y, camera.y + 230); // 不要被上方 HUD 擋住
     if (this.state === 'TELEGRAPH') {
       pixelText(ctx, '!', x, y - 110 + (Math.floor(time * 12) % 2) * 4, 48, '#ff3b2a');
       pixelText(ctx, this.attack.name, x, y - 150, 24, '#ffb0a0');
@@ -431,9 +514,7 @@ export class Monster implements HitTarget {
     const p = this.telegraphProgress;
     const a = this.attack;
     ctx.save();
-    ctx.beginPath();
-    ctx.arc(ARENA.cx, ARENA.cy, ARENA.r, 0, Math.PI * 2);
-    ctx.clip();
+    getBounds().clip?.(ctx);
     const lo = ditherPattern(ctx, '#ff2a2a', 'lo');
     const hi = ditherPattern(ctx, '#ff4a3a', 'mid');
     const edge = '#ff3b2a';

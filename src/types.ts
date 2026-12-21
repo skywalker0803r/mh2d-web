@@ -135,11 +135,22 @@ export interface HitTarget {
 }
 
 export interface HuntResult {
+  /** 討伐成功；開放世界中代表「平安回到營地」 */
   victory: boolean;
+  /** 出發的 Rank（決鬥模式為魔物 Rank） */
   rank: number;
   monsterId: string;
   training: boolean;
   drops: Record<string, number>;
   newlyUnlockedRank: number | null;
   timeSec: number;
+  /** 開放世界遠征的摘要（決鬥測試模式為 undefined） */
+  expedition?: {
+    /** return：走進帳篷返回；retreat：暫停選單返回；faint：力盡被送回 */
+    end: 'return' | 'retreat' | 'faint';
+    deepestRank: number;
+    bigKills: string[];
+    mobKills: number;
+    gathered: number;
+  };
 }

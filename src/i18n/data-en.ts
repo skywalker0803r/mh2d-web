@@ -1,7 +1,7 @@
 // 資料表的英文名稱：在啟動時把 .name / .title / .hint / .skillName 換成依語言回傳的 getter
 import { localize } from './index';
 import { MATERIALS } from '../data/materials';
-import { MONSTERS } from '../data/monsters';
+import { MONSTERS, MOBS } from '../data/monsters';
 import { WEAPONS, WEAPON_TYPES } from '../data/weapons';
 import { ARMORS, ARMOR_SETS } from '../data/armor';
 
@@ -14,6 +14,9 @@ const MON: Record<string, { name: string; title: string; attacks: Record<string,
   wyvern_alpha: { name: 'Lava Brute', title: 'Rock-armored brute', attacks: { charge: 'Charge', slam: 'Ground Slam' } },
   thunder_wolf: { name: 'Thunderfang', title: 'Agile thunder wolf', attacks: { pounce: 'Pounce', thunder: 'Lightning', sweep: 'Sweep' } },
   azure_rath: { name: 'Azure Wyvern', title: 'King of the skies', attacks: { fireball: 'Fireball', breath: 'Breath', charge: 'Dive', tail: 'Tail Spin' } },
+  mob_lizard: { name: 'Lava Lizard', title: 'Small lizard of the Lava Wastes', attacks: { bite: 'Bite', whip: 'Tail Whip' } },
+  mob_pup: { name: 'Thunder Pup', title: 'Young thunder wolf', attacks: { pounce: 'Pounce', zap: 'Zap' } },
+  mob_drake: { name: 'Azure Drakeling', title: 'Young wyvern of the highlands', attacks: { ember: 'Ember', peck: 'Peck' } },
 };
 const WPN: Record<string, string> = {
   iron_gs: 'Iron Greatsword', bone_gs: 'Bone Greatsword', rath_gs: 'Azure Greatsword', elder_gs: 'Ruin Greatsword',
@@ -39,7 +42,7 @@ export function localizeData() {
   done = true;
   for (const [id, en] of Object.entries(MAT)) if (MATERIALS[id]) localize(MATERIALS[id], { name: en });
   for (const [id, m] of Object.entries(MON)) {
-    const def = MONSTERS[id];
+    const def = MONSTERS[id] ?? MOBS[id];
     if (!def) continue;
     localize(def, { name: m.name, title: m.title });
     for (const a of def.attacks) if (m.attacks[a.id]) localize(a, { name: m.attacks[a.id] });

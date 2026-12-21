@@ -19,19 +19,56 @@ export function angleDiff(a: number, b: number) {
   while (d < -Math.PI) d += Math.PI * 2;
   return d;
 }
-/** 把圓形物體限制在鬥技場內 */
-export function clampToArena(p: Vec2, radius: number) {
-  const dx = p.x - ARENA.cx;
-  const dy = p.y - ARENA.cy;
-  const d = Math.hypot(dx, dy);
-  const max = ARENA.r - radius;
-  if (d > max) {
-    p.x = ARENA.cx + (dx / d) * max;
-    p.y = ARENA.cy + (dy / d) * max;
-    return true;
-  }
-  return false;
+/** 可替換的場地邊界：訓練場用圓形鬥技場，開放世界用地形碰撞 */
+export interface Bounds {
+  /** 把圓形物體推出障礙 / 拉回場內；有修正時回傳 true */
+  clamp(p: Vec2, radius: number): boolean;
+  /** 攻擊落點（只限制在場內，不管障礙） */
+  clampTarget(p: Vec2, radius: number): void;
+  /** 預警繪製時的裁切（鬥技場用） */
+  clip?(ctx: CanvasRenderingContext2D): void;
 }
+
+export const arenaBounds: Bounds = {
+  clamp(p, radius) {
+    const dx = p.x - ARENA.cx;
+    const dy = p.y - ARENA.cy;
+    const d = Math.hypot(dx, dy);
+    const max = ARENA.r - radius;
+    if (d > max) {
+      p.x = ARENA.cx + (dx / d) * max;
+      p.y = ARENA.cy + (dy / d) * max;
+      return true;
+    }
+    return false;
+  },
+  clampTarget(p, radius) {
+    arenaBounds.clamp(p, radius);
+  },
+  clip(ctx) {
+    ctx.beginPath();
+    ctx.arc(ARENA.cx, ARENA.cy, ARENA.r, 0, Math.PI * 2);
+    ctx.clip();
+  },
+};
+
+let bounds: Bounds = arenaBounds;
+export function setBounds(b: Bounds) {
+  bounds = b;
+}
+export function getBounds() {
+  return bounds;
+}
+/** 把圓形物體限制在目前場地內（名稱沿用自鬥技場版本） */
+export function clampToArena(p: Vec2, radius: number) {
+  return bounds.clamp(p, radius);
+}
+export function clampTarget(p: Vec2, radius: number) {
+  bounds.clampTarget(p, radius);
+}
+
+/** 鏡頭：畫面左上角的世界座標（鬥技場時為 0,0） */
+export const camera = { x: 0, y: 0 };
 
 interface Particle {
   x: number; y: number; vx: number; vy: number;
@@ -206,9 +243,9 @@ export class Engine {
   ember() {
     let x = 0, y = 0;
     for (let i = 0; i < 6; i++) {
-      x = Math.random() * VIEW_W;
-      y = Math.random() * VIEW_H;
-      if (Math.hypot(x - ARENA.cx, y - ARENA.cy) > ARENA.r + 30) break;
+      x = camera.x + Math.random() * VIEW_W;
+      y = camera.y + Math.random() * VIEW_H;
+      if (bounds !== arenaBounds || Math.hypot(x - ARENA.cx, y - ARENA.cy) > ARENA.r + 30) break;
     }
     const life = 1.2 + Math.random() * 1.6;
     this.particles.push({

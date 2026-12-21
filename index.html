@@ -69,6 +69,12 @@
     .boss .bar > i.fill { background: linear-gradient(#ffa22a 0 calc(4 * var(--p)), #c2410c calc(4 * var(--p)) calc(100% - calc(4 * var(--p))), #7a1e10 calc(100% - calc(4 * var(--p)))); transition: width .12s steps(4); }
     .weapon-tag { position: absolute; right: calc(16 * var(--p)); top: calc(14 * var(--p)); padding: calc(8 * var(--p)) calc(14 * var(--p)); display: flex; gap: calc(10 * var(--p)); align-items: center; }
     .weapon-tag small { display: block; color: var(--muted); font-size: calc(24 * var(--p)); }
+    #minimap { position: absolute; right: calc(16 * var(--p)); top: calc(96 * var(--p)); width: calc(168 * var(--p)); height: calc(168 * var(--p)); padding: 0; image-rendering: pixelated; }
+    body.touch #minimap { right: calc(16 * var(--p) + 60px); }
+    .boss.zone { width: auto; min-width: calc(220 * var(--p)); }
+    .boss.zone .bar { display: none; }
+    .boss.zone .name { gap: calc(16 * var(--p)); margin: 0; }
+    .rank-kind { color: var(--muted); }
     #dummy-stats { position: absolute; right: calc(16 * var(--p)); top: calc(100 * var(--p)); padding: calc(8 * var(--p)) calc(14 * var(--p)); text-align: right; }
     .hint { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(10 * var(--p)); padding: calc(4 * var(--p)) calc(14 * var(--p)); font-size: calc(24 * var(--p)); color: var(--muted); white-space: nowrap; }
     .hint b { color: var(--text); font-weight: normal; }
@@ -173,7 +179,7 @@
 
     #pause .panel { width: calc(420 * var(--p)); text-align: center; }
     #pause .actions { margin-top: calc(10 * var(--p)); }
-    #banner { position: fixed; left: 0; right: 0; top: 40%; text-align: center; font-size: calc(72 * var(--p)); pointer-events: none; opacity: 0; }
+    #banner { position: fixed; left: 0; right: 0; top: 40%; text-align: center; font-size: calc(72 * var(--p)); pointer-events: none; opacity: 0; white-space: pre-line; line-height: 1.1; }
     #banner.show { opacity: 1; animation: bannerIn .3s steps(3); }
     @keyframes bannerIn { from { transform: scale(1.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
     #loading { position: absolute; inset: 0; display: grid; place-items: center; font-size: calc(36 * var(--p)); color: var(--lava2); background: #0c080f; }
@@ -254,6 +260,7 @@
       </div>
       <div class="weapon-tag frame"><span id="weapon-icon"></span><div><small data-i18n="hud.weapon">裝備</small><span id="weapon-name"></span></div></div>
       <div id="dummy-stats" class="frame hidden"></div>
+      <canvas id="minimap" class="frame hidden" width="168" height="168"></canvas>
       <div class="hint frame">
         <b>WASD</b> <span data-i18n="hint.move">移動</span>　<b id="hint-attack">左鍵/J 蓄力斬</b>　<b>Space</b> <span data-i18n="hint.dodge">翻滾</span>　<b>Q</b> <span data-i18n="hint.potion">藥水</span>　<b>Esc/P</b> <span data-i18n="hint.pause">暫停</span>
       </div>
@@ -266,7 +273,7 @@
           <h1 class="outline-text" data-i18n="camp.title">營地</h1>
           <p class="sub" data-i18n="camp.sub">討伐 → 素材 → 鍛造 → 更高 Rank。撤退不失素材。</p>
           <div class="card inset">
-            <h3 data-i18n="camp.rank">挑戰階級</h3>
+            <h3 id="start-title">出發地點</h3>
             <div class="rank-row">
               <button id="rank-dec" aria-label="降低階級" data-i18n-aria="aria.rankDec">－</button>
               <div class="rank outline-sm" id="rank-label">Rank 1</div>

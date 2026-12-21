@@ -14,6 +14,8 @@ import { audio } from '../audio/audio';
 import { sfx } from '../audio/sfx';
 import { getMonsterArt } from '../art/monsters';
 import { t, list, setLang, getLang, onLangChange } from '../i18n';
+import { bandBiome, BIOME_MONSTER, BIOME_MOB, type BiomeId } from '../world/world';
+import { MOBS } from '../data/monsters';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -191,7 +193,6 @@ export class Hud {
   // ── 營地 ──
   renderCamp(save: SaveData) {
     this.lastSave = save;
-    $('rank-label').textContent = `Rank ${save.currentRank}`;
     $('unlocked-label').textContent = String(save.unlockedRank);
     ($('rank-dec') as HTMLButtonElement).disabled = save.currentRank <= 1;
     ($('rank-inc') as HTMLButtonElement).disabled = save.currentRank >= save.unlockedRank;
@@ -203,24 +204,28 @@ export class Hud {
     }
     $('rank-list').innerHTML = html;
 
-    // 討伐對象選擇
+    // 出發地點的區域資訊：地形、大型魔物、小怪、採集
+    const r = save.currentRank;
+    const biome = bandBiome(r);
+    $('rank-label').textContent = `Rank ${r}`;
+    $('start-title').innerHTML = `${t('camp.start')}　<span class="rank-kind">${r === 1 ? t('camp.mainCamp') : t('camp.outpost')}</span>`;
     $('monster-list').innerHTML = MONSTER_ORDER.map((id) => {
-      const m = MONSTERS[id];
-      const locked = m.unlockRank > save.unlockedRank;
-      const sel = save.selectedMonsterId === id;
+      const habit = habitatRank(id, save.unlockedRank);
+      const locked = habit === null;
+      const sel = BIOME_MONSTER[biome] === id;
       return `<button data-mon="${id}" class="mon-btn ${sel ? 'sel' : ''}" ${locked ? 'disabled' : ''}>
-        ${monsterPic(id, 1, locked)}<span class="mon-name">${locked ? t('mon.unlockAt', { n: m.unlockRank }) : m.name}</span></button>`;
+        ${monsterPic(id, 1, locked)}<span class="mon-name">${locked ? t('mon.unlockAt', { n: firstHabitat(id) }) : MONSTERS[id].name}</span></button>`;
     }).join('');
-
-    const def = getMonster(save.selectedMonsterId);
-    const s = scaledMonsterStats(def, save.currentRank);
-    $('monster-title').textContent = `${def.name}　${def.title}`;
+    const def = getMonster(BIOME_MONSTER[biome]);
+    const mob = MOBS[BIOME_MOB[biome]];
+    const s = scaledMonsterStats(def, r);
+    $('monster-title').textContent = t('camp.region', { biome: t(`biome.${biome}`), r });
     const rare = def.drops[def.drops.length - 1];
     $('monster-stats').innerHTML = `
-      <dt>${t('stat.hp')}</dt><dd>${s.hp.toLocaleString()}</dd>
-      <dt>${t('stat.atk')}</dt><dd>${s.damage} <span style="color:var(--muted)">${t('stat.you', { hp: PLAYER_TUNING.maxHp + computeLoadout(save).maxHp })}</span></dd>
+      <dt>${t('stat.big')}</dt><dd>${def.name}　<span style="color:var(--muted)">${t('stat.hp')}</span> ${s.hp.toLocaleString()}　<span style="color:var(--muted)">${t('stat.atk')}</span> ${s.damage}</dd>
       <dt>${t('stat.moves')}</dt><dd>${list(def.attacks.map((a) => a.name))}</dd>
-      <dt>${t('stat.drops')}</dt><dd class="drop-row">${def.drops.map((d) => matIcon(d.materialId, 2)).join('')}<span style="color:var(--muted)">×${s.dropBonusMultiplier.toFixed(2)}　${MATERIALS[rare.materialId].name} ${Math.round(dropChance(rare, save.currentRank) * 100)}%</span></dd>`;
+      <dt>${t('stat.mob')}</dt><dd>${mob.name}</dd>
+      <dt>${t('stat.drops')}</dt><dd class="drop-row">${def.drops.map((d) => matIcon(d.materialId, 2)).join('')}<span style="color:var(--muted)">×${s.dropBonusMultiplier.toFixed(2)}　${MATERIALS[rare.materialId].name} ${Math.round(dropChance(rare, r) * 100)}%</span></dd>`;
 
     const w = getWeapon(save.equippedWeaponId);
     $('camp-weapon-icon').innerHTML = weaponIcon(w.id, 2);
@@ -336,9 +341,12 @@ export class Hud {
   }
 
   // ── 狩獵 HUD ──
-  setupHunt(target: HitTarget, rank: number | null, weapon: WeaponDef) {
-    $('boss-name').textContent = target.name;
-    $('boss-rank').textContent = rank ? `Rank ${rank}` : t('hud.training');
+  setupHunt(target: HitTarget | null, rank: number | null, weapon: WeaponDef) {
+    $('boss').classList.toggle('zone', !target);
+    if (target) {
+      $('boss-name').textContent = target.name;
+      $('boss-rank').textContent = rank ? `Rank ${rank}` : t('hud.training');
+    }
     $('weapon-name').textContent = weapon.name;
     $('weapon-icon').innerHTML = weaponIcon(weapon.id, 1);
     $('hint-attack').textContent = weaponTypeInfo(weapon.type).hint;
@@ -346,14 +354,22 @@ export class Hud {
     $('dummy-stats').classList.toggle('hidden', rank !== null);
   }
 
-  updateHunt(player: Player, target: HitTarget, dummyInfo?: { total: number; last: number; stun: number }) {
+  /** 開放世界：沒有鎖定大型魔物時，頂部改顯示目前區域 */
+  setZone(rank: number, biomeName: string) {
+    $('boss').classList.add('zone');
+    $('boss').classList.remove('hidden');
+    $('boss-name').textContent = biomeName;
+    $('boss-rank').textContent = `Rank ${rank}`;
+  }
+
+  updateHunt(player: Player, target: HitTarget | null, dummyInfo?: { total: number; last: number; stun: number }) {
     const hpPct = (player.hp / player.maxHp) * 100;
     $('hp-fill').style.width = `${hpPct}%`;
     $('hp-lag').style.width = `${hpPct}%`;
     $('hp-text').textContent = `${Math.ceil(player.hp)} / ${player.maxHp}`;
     $('sta-fill').style.width = `${(player.stamina / PLAYER_TUNING.maxStamina) * 100}%`;
     $('potion-count').textContent = String(player.potions);
-    $('boss-fill').style.width = `${(target.hp / target.maxHp) * 100}%`;
+    if (target) $('boss-fill').style.width = `${(target.hp / target.maxHp) * 100}%`;
     if (dummyInfo) {
       $('dummy-stats').innerHTML = `${t('dummy.last')} <span style="color:var(--gold)">${dummyInfo.last}</span><br>${t('dummy.total')} ${dummyInfo.total}${dummyInfo.stun ? `<br>${t('dummy.stun')} ${dummyInfo.stun}` : ''}<br><span style="color:var(--muted)">${t('dummy.back')}</span>`;
     }
@@ -377,6 +393,8 @@ export class Hud {
    */
   renderResult(r: HuntResult, unlockedRank: number, ad: 'none' | 'offer' | 'doubled' | 'failed' | 'adblock' = 'none') {
     const title = $('result-title');
+    if (r.expedition) return this.renderExpeditionResult(r, unlockedRank, ad);
+    ($('res-retry') as HTMLButtonElement).textContent = t('res.retry');
     title.textContent = r.victory ? t('res.win') : t('res.lose');
     title.className = `outline-text ${r.victory ? 'win' : 'lose'}`;
     const mm = Math.floor(r.timeSec / 60);
@@ -401,6 +419,33 @@ export class Hud {
     const next = $('res-next') as HTMLButtonElement;
     next.disabled = r.rank + 1 > unlockedRank;
     next.textContent = t('res.nextRank', { n: r.rank + 1 });
+    this.renderAdState(ad);
+  }
+
+  private renderExpeditionResult(r: HuntResult, unlockedRank: number, ad: 'none' | 'offer' | 'doubled' | 'failed' | 'adblock') {
+    const x = r.expedition!;
+    const title = $('result-title');
+    title.textContent = x.end === 'faint' ? t('res.expFaint') : x.end === 'retreat' ? t('res.expRetreat') : t('res.expReturn');
+    title.className = `outline-text ${x.end === 'faint' ? 'lose' : 'win'}`;
+    const mm = Math.floor(r.timeSec / 60);
+    const ss = Math.floor(r.timeSec % 60).toString().padStart(2, '0');
+    $('result-sub').textContent = t('res.expSub', { d: x.deepestRank, b: x.bigKills.length, m: x.mobKills, g: x.gathered, t: `${mm}:${ss}` }) + (x.end === 'faint' ? `　${t('res.keepAll')}` : '');
+    const ids = MATERIAL_ORDER.filter((id) => r.drops[id]);
+    const dbl = ad === 'doubled';
+    $('result-drops').innerHTML = ids.length
+      ? ids.map((id, i) => matChip(id, `+${r.drops[id] * (dbl ? 2 : 1)}`, dbl ? 'data-dbl="1"' : `style="animation-delay:${0.15 + i * 0.1}s"`)).join('')
+      : `<div class="sub">${t('res.noLoot')}</div>`;
+    const u = $('result-unlock');
+    u.classList.toggle('hidden', !r.newlyUnlockedRank);
+    if (r.newlyUnlockedRank) u.textContent = t('banner.unlockOutpost', { n: r.newlyUnlockedRank });
+    ($('res-retry') as HTMLButtonElement).textContent = t('res.again');
+    const next = $('res-next') as HTMLButtonElement;
+    next.disabled = unlockedRank === r.rank;
+    next.textContent = t('res.fromOutpost', { n: unlockedRank });
+    this.renderAdState(ad);
+  }
+
+  private renderAdState(ad: 'none' | 'offer' | 'doubled' | 'failed' | 'adblock') {
     // 激勵廣告：只有 offer 時顯示按鈕（與其他按鈕同尺寸同樣式）；失敗 / 攔截只顯示小字說明
     $('res-ad').classList.toggle('hidden', ad !== 'offer');
     ($('res-ad') as HTMLButtonElement).disabled = false;
@@ -411,3 +456,14 @@ export class Hud {
   }
 
 }
+
+/** 魔物棲息的 Rank：地形每 2 階換一種、循環 → 回傳已解鎖範圍內最深的那一階；還沒走到則 null */
+export function habitatRank(monsterId: string, unlockedRank: number): number | null {
+  for (let r = unlockedRank; r >= 1; r--) if (BIOME_MONSTER[bandBiome(r)] === monsterId) return r;
+  return null;
+}
+export function firstHabitat(monsterId: string): number {
+  for (let r = 1; r < 10; r++) if (BIOME_MONSTER[bandBiome(r)] === monsterId) return r;
+  return 1;
+}
+export type { BiomeId };

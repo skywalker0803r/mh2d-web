@@ -1,5 +1,5 @@
 // 鍵盤 + 滑鼠輸入（邏輯座標）
-import { VIEW_W, VIEW_H } from './engine';
+import { VIEW_W, VIEW_H, camera } from './engine';
 
 export type AimMode = 'mouse' | 'keyboard' | 'touch';
 
@@ -7,8 +7,12 @@ export class Input {
   private down = new Set<string>();
   private pressed = new Set<string>();
   private released = new Set<string>();
-  mouseX = VIEW_W / 2;
-  mouseY = VIEW_H / 2;
+  /** 滑鼠的畫面座標（0~1280 / 0~720） */
+  screenX = VIEW_W / 2;
+  screenY = VIEW_H / 2;
+  /** 滑鼠的世界座標（加上鏡頭位移） */
+  get mouseX() { return this.screenX + camera.x; }
+  get mouseY() { return this.screenY + camera.y; }
   mouseDown = false;
   private mousePressed = false;
   private mouseReleased = false;
@@ -54,8 +58,8 @@ export class Input {
 
   private setMouse(e: MouseEvent | PointerEvent) {
     const r = this.canvas.getBoundingClientRect();
-    this.mouseX = ((e.clientX - r.left) / r.width) * VIEW_W;
-    this.mouseY = ((e.clientY - r.top) / r.height) * VIEW_H;
+    this.screenX = ((e.clientX - r.left) / r.width) * VIEW_W;
+    this.screenY = ((e.clientY - r.top) / r.height) * VIEW_H;
   }
 
   // ── 觸控虛擬輸入 ──

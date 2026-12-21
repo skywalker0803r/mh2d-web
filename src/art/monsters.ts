@@ -367,6 +367,37 @@ const BUILDERS: Record<string, { build: (k: PoseKey) => PixelCanvas; center: [nu
   wyvern_alpha: { build: (k) => buildBeast(BEAST_POSE_MAP[k]), center: [42, 34], feetY: 58 },
   thunder_wolf: { build: (k) => buildWolf(WOLF_POSES[k]), center: [38, 28], feetY: 50 },
   azure_rath: { build: (k) => buildWyvern(WYVERN_POSES[k]), center: [48, 66], feetY: 92 },
+  mob_lizard: { build: (k) => shrink(buildBeast(BEAST_POSE_MAP[k]), MOB_PAL.mob_lizard), center: [21, 17], feetY: 29 },
+  mob_pup: { build: (k) => shrink(buildWolf(WOLF_POSES[k]), MOB_PAL.mob_pup), center: [19, 14], feetY: 25 },
+  mob_drake: { build: (k) => shrink(buildWyvern(WYVERN_POSES[k]), MOB_PAL.mob_drake), center: [24, 33], feetY: 46 },
+};
+
+// ───────────────────────── 小怪：大型魔物縮小一半 + 單色調換色 ─────────────────────────
+function lum(c: string) {
+  const r = parseInt(c.slice(1, 3), 16), g = parseInt(c.slice(3, 5), 16), b = parseInt(c.slice(5, 7), 16);
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+}
+function shrink(src: PixelCanvas, pal: string[]): PixelCanvas {
+  const w = Math.ceil(src.w / 2), h = Math.ceil(src.h / 2);
+  const pc = new PixelCanvas(w, h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const cs = [src.get(2 * x, 2 * y), src.get(2 * x + 1, 2 * y), src.get(2 * x, 2 * y + 1), src.get(2 * x + 1, 2 * y + 1)]
+        .filter((c): c is string => !!c && c !== OUTLINE && c.startsWith('#') && c.length === 7);
+      if (!cs.length) continue;
+      const L = cs.reduce((a, c) => a + lum(c), 0) / cs.length;
+      // 亮度對應到新色階（眼睛等極暗處保持深色）
+      const t = Math.max(0, Math.min(0.999, (L - 0.04) * 1.9));
+      pc.set(x, y, pal[Math.floor(t * pal.length)]);
+    }
+  }
+  pc.outline(OUTLINE);
+  return pc;
+}
+const MOB_PAL = {
+  mob_lizard: ['#2a0e08', '#5a1e0c', '#9a3a12', '#d8621e', '#ffa24a', '#ffe0a0'],
+  mob_pup: ['#1c1808', '#4a3c10', '#8a6e18', '#c8a224', '#f4d84a', '#fff6c0'],
+  mob_drake: ['#08201f', '#10403e', '#1a6a66', '#2fa09a', '#6ad8d0', '#d0fff8'],
 };
 
 const artCache = new Map<string, MonsterArt>();

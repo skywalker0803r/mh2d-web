@@ -34,6 +34,9 @@ function held(build: (ctx: AudioContext, out: GainNode) => AudioScheduledSourceN
 // ───────────────────────── 武器 / 獵人 ─────────────────────────
 let hum: Held | null = null;
 
+/** 預警音基準音高：小怪比較高，一聽就分得出是小怪還是大型魔物 */
+const TELE_BASE: Record<string, number> = { wyvern_alpha: 196, thunder_wolf: 330, azure_rath: 247, mob_lizard: 392, mob_pup: 523, mob_drake: 440 };
+
 export const sfx = {
   chargeLevel(lvl: number) {
     A.play(`charge${lvl}`, () => {
@@ -125,8 +128,8 @@ export const sfx = {
   /** 預警：音高隨進度條升高，填滿的同一刻發出提示音。回傳可中止的控制柄 */
   telegraph(duration: number, monsterId: string): Held | null {
     if (!A.ready) return null;
-    const base = monsterId === 'thunder_wolf' ? 330 : monsterId === 'azure_rath' ? 247 : 196;
-    this.growl(monsterId);
+    const base = TELE_BASE[monsterId] ?? 196;
+    if (!monsterId.startsWith('mob_')) this.growl(monsterId);
     const h = held((ctx, out) => {
       const o = ctx.createOscillator();
       o.type = 'square';
@@ -154,7 +157,7 @@ export const sfx = {
   },
   /** 紅條填滿的那一刻（由魔物在進入 ATTACK 的同一步呼叫，與畫面完全同步） */
   telePeak(monsterId: string) {
-    const base = monsterId === 'thunder_wolf' ? 330 : monsterId === 'azure_rath' ? 247 : 196;
+    const base = TELE_BASE[monsterId] ?? 196;
     A.play('telePeak', () => {
       A.tone({ type: 'square', freq: base * 4, dur: 0.1, vol: 0.14 });
       A.noise({ dur: 0.05, vol: 0.12, filter: 'highpass', freq: 5000 });
@@ -199,6 +202,22 @@ export const sfx = {
         case 'breath':
           A.noise({ dur: 0.45, vol: 0.35, filter: 'lowpass', freq: 1400, freqEnd: 500 });
           A.tone({ type: 'sawtooth', freq: 95, freqEnd: 70, dur: 0.45, vol: 0.12 });
+          break;
+        // 小怪：較輕、較短
+        case 'bite':
+        case 'peck':
+          A.noise({ dur: 0.12, vol: 0.18, filter: 'bandpass', freq: 1800, freqEnd: 900, q: 1.2 });
+          A.tone({ type: 'square', freq: 320, freqEnd: 160, dur: 0.07, vol: 0.06 });
+          break;
+        case 'whip':
+          A.noise({ dur: 0.2, vol: 0.14, filter: 'bandpass', freq: 600, freqEnd: 1800, q: 1 });
+          break;
+        case 'zap':
+          A.noise({ dur: 0.06, vol: 0.2, filter: 'highpass', freq: 3000 });
+          A.tone({ type: 'square', freq: 1400, freqEnd: 400, dur: 0.12, vol: 0.06 });
+          break;
+        case 'ember':
+          A.noise({ dur: 0.2, vol: 0.14, filter: 'bandpass', freq: 2000, freqEnd: 700, q: 0.8 });
           break;
       }
     });
