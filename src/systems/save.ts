@@ -1,10 +1,11 @@
-// localStorage 讀寫與重置
+// 存檔讀寫與重置（一般網頁用 localStorage；CrazyGames 上用平台 Data 模組）
 import type { SaveData } from '../types';
 import { STARTER_WEAPON_ID, STARTER_WEAPON_IDS, WEAPONS } from '../data/weapons';
 import { MONSTERS, DEFAULT_MONSTER_ID } from '../data/monsters';
 import { ARMORS, STARTER_ARMOR, MAX_ARMOR_LEVEL, getArmor } from '../data/armor';
 import type { ArmorSlot } from '../types';
 import { MATERIALS } from '../data/materials';
+import { platform } from '../platform/crazy';
 
 export const SAVE_KEY = 'mh2d-web.save.v1';
 
@@ -69,7 +70,12 @@ export function sanitize(raw: unknown): SaveData {
 
 export function loadSave(): SaveData {
   try {
-    const txt = localStorage.getItem(SAVE_KEY);
+    let txt = platform.getItem(SAVE_KEY);
+    // 第一次在平台上玩：把這台瀏覽器原本的 localStorage 存檔搬到平台存檔
+    if (!txt && platform.usingCloudSave) {
+      try { txt = localStorage.getItem(SAVE_KEY); } catch { txt = null; }
+      if (txt) platform.setItem(SAVE_KEY, txt);
+    }
     if (!txt) return defaultSave();
     return sanitize(JSON.parse(txt));
   } catch {
@@ -79,19 +85,14 @@ export function loadSave(): SaveData {
 
 export function writeSave(data: SaveData): boolean {
   try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify(data));
-    return true;
+    return platform.setItem(SAVE_KEY, JSON.stringify(data));
   } catch {
     return false;
   }
 }
 
 export function resetSave(): SaveData {
-  try {
-    localStorage.removeItem(SAVE_KEY);
-  } catch {
-    /* ignore */
-  }
+  platform.removeItem(SAVE_KEY);
   const d = defaultSave();
   writeSave(d);
   return d;

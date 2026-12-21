@@ -45,6 +45,10 @@ class AudioEngine {
   private noiseBuf!: AudioBuffer;
   settings: AudioSettings = { ...DEFAULTS };
   private duck = 1;
+  /** 廣告播放中 */
+  private adMute = false;
+  /** 平台強制靜音（CrazyGames settings.muteAudio），優先於遊戲內設定 */
+  private platformMute = false;
   private last = new Map<string, number>();
   /** 給自動化驗收用：最近播放的音效 */
   log: LogEntry[] = [];
@@ -120,6 +124,21 @@ class AudioEngine {
     try { localStorage.setItem(KEY, JSON.stringify(this.settings)); } catch { /* ignore */ }
     this.apply();
   }
+  setAdMute(on: boolean) {
+    this.adMute = on;
+    this.apply(0.02);
+  }
+  setPlatformMute(on: boolean) {
+    this.platformMute = on;
+    this.apply(0.05);
+  }
+  /** 實際是否靜音（任何來源） */
+  get effectiveMuted() {
+    return this.settings.muted || this.adMute || this.platformMute;
+  }
+  get platformMuted() {
+    return this.platformMute;
+  }
   /** 暫停時把音樂壓低 */
   setDuck(v: number) {
     this.duck = v;
@@ -134,7 +153,7 @@ class AudioEngine {
       g.gain.setValueAtTime(g.gain.value, t);
       g.gain.linearRampToValueAtTime(v, t + ramp);
     };
-    set(this.masterGain, s.muted ? 0 : s.master);
+    set(this.masterGain, this.effectiveMuted ? 0 : s.master);
     set(this.sfxBus, s.sfx);
     set(this.musicBus, s.music * this.duck);
   }

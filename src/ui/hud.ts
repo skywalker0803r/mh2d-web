@@ -13,6 +13,7 @@ import { hasMaterials } from '../systems/crafting';
 import { audio } from '../audio/audio';
 import { sfx } from '../audio/sfx';
 import { getMonsterArt } from '../art/monsters';
+import { t, list, setLang, getLang, onLangChange } from '../i18n';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -34,6 +35,8 @@ export interface UiActions {
   resultNext(): void;
   resume(): void;
   quit(): void;
+  watchAdDouble(): void;
+  relocalize(): void;
 }
 
 const iconCache = new Map<string, string>();
@@ -102,7 +105,7 @@ export class Hud {
     $('btn-forge').onclick = () => this.act.openForge();
     $('forge-close').onclick = () => this.act.closeForge();
     $('btn-reset').onclick = () => {
-      if (confirm('確定要重置存檔？所有素材、武器與 Rank 進度都會清除。')) this.act.reset();
+      if (confirm(t('confirm.reset'))) this.act.reset();
     };
     $('res-forge').onclick = () => this.act.resultForge();
     $('res-retry').onclick = () => this.act.resultRetry();
@@ -113,7 +116,11 @@ export class Hud {
     $('btn-audio').onclick = () => this.openSettings();
     $('pause-audio').onclick = () => this.openSettings();
     $('vol-close').onclick = () => this.show('settings', false);
-    $('vol-mute').onclick = () => { audio.setSettings({ muted: !audio.settings.muted }); this.renderSettings(); };
+    $('vol-mute').onclick = () => { if (audio.platformMuted) return; audio.setSettings({ muted: !audio.settings.muted }); this.renderSettings(); };
+    $('lang-zh').onclick = () => { setLang('zh'); this.renderSettings(); };
+    $('lang-en').onclick = () => { setLang('en'); this.renderSettings(); };
+    $('res-ad').onclick = () => this.act.watchAdDouble();
+    onLangChange(() => this.act.relocalize());
     for (const k of ['master', 'sfx', 'music'] as const) {
       const el = $<HTMLInputElement>(`vol-${k}`);
       el.addEventListener('input', () => { audio.setSettings({ [k]: Number(el.value) / 100 }); this.renderSettings(); });
@@ -165,8 +172,13 @@ export class Hud {
       $<HTMLInputElement>(`vol-${k}`).value = String(v);
       $(`vol-${k}-v`).textContent = `${v}`;
     }
-    $('vol-mute').textContent = `靜音：${st.muted ? '開' : '關'}`;
-    $('vol-mute').classList.toggle('gold', st.muted);
+    const pm = audio.platformMuted;
+    const mute = $<HTMLButtonElement>('vol-mute');
+    mute.textContent = pm ? t('set.mutePlatform') : t('set.mute', { v: st.muted ? t('set.on') : t('set.off') });
+    mute.classList.toggle('gold', st.muted || pm);
+    mute.disabled = pm;
+    $('lang-zh').classList.toggle('sel', getLang() === 'zh');
+    $('lang-en').classList.toggle('sel', getLang() === 'en');
   }
 
   show(id: 'camp' | 'forge' | 'result' | 'pause' | 'hud' | 'settings', on: boolean) {
@@ -197,7 +209,7 @@ export class Hud {
       const locked = m.unlockRank > save.unlockedRank;
       const sel = save.selectedMonsterId === id;
       return `<button data-mon="${id}" class="mon-btn ${sel ? 'sel' : ''}" ${locked ? 'disabled' : ''}>
-        ${monsterPic(id, 1, locked)}<span>${locked ? `Rank ${m.unlockRank} 解鎖` : m.name}</span></button>`;
+        ${monsterPic(id, 1, locked)}<span class="mon-name">${locked ? t('mon.unlockAt', { n: m.unlockRank }) : m.name}</span></button>`;
     }).join('');
 
     const def = getMonster(save.selectedMonsterId);
@@ -205,10 +217,10 @@ export class Hud {
     $('monster-title').textContent = `${def.name}　${def.title}`;
     const rare = def.drops[def.drops.length - 1];
     $('monster-stats').innerHTML = `
-      <dt>體力</dt><dd>${s.hp.toLocaleString()}</dd>
-      <dt>攻擊</dt><dd>${s.damage} <span style="color:var(--muted)">/ 你 ${PLAYER_TUNING.maxHp} HP</span></dd>
-      <dt>招式</dt><dd>${def.attacks.map((a) => a.name).join('・')}</dd>
-      <dt>掉落</dt><dd class="drop-row">${def.drops.map((d) => matIcon(d.materialId, 2)).join('')}<span style="color:var(--muted)">×${s.dropBonusMultiplier.toFixed(2)}　${MATERIALS[rare.materialId].name} ${Math.round(dropChance(rare, save.currentRank) * 100)}%</span></dd>`;
+      <dt>${t('stat.hp')}</dt><dd>${s.hp.toLocaleString()}</dd>
+      <dt>${t('stat.atk')}</dt><dd>${s.damage} <span style="color:var(--muted)">${t('stat.you', { hp: PLAYER_TUNING.maxHp + computeLoadout(save).maxHp })}</span></dd>
+      <dt>${t('stat.moves')}</dt><dd>${list(def.attacks.map((a) => a.name))}</dd>
+      <dt>${t('stat.drops')}</dt><dd class="drop-row">${def.drops.map((d) => matIcon(d.materialId, 2)).join('')}<span style="color:var(--muted)">×${s.dropBonusMultiplier.toFixed(2)}　${MATERIALS[rare.materialId].name} ${Math.round(dropChance(rare, save.currentRank) * 100)}%</span></dd>`;
 
     const w = getWeapon(save.equippedWeaponId);
     $('camp-weapon-icon').innerHTML = weaponIcon(w.id, 2);
@@ -220,13 +232,13 @@ export class Hud {
       const id = save.equippedArmor[slot];
       const lv = save.ownedArmor[id] ?? 0;
       return `<span class="arm">${armorPic(id, 2)}<span>${lv ? `+${lv}` : ''}</span></span>`;
-    }).join('') + `<span class="def">防禦 <b>${lo.defense}</b>　體力 <b>${PLAYER_TUNING.maxHp + lo.maxHp}</b></span>`;
-    $('camp-skills').textContent = lo.skills.length ? `技能：${lo.skills.join('、')}` : '技能：無（同套穿 2 件以上觸發）';
+    }).join('') + `<span class="def">${t('camp.defHp', { def: lo.defense, hp: PLAYER_TUNING.maxHp + lo.maxHp })}</span>`;
+    $('camp-skills').textContent = lo.skills.length ? t('camp.skills', { list: list(lo.skills) }) : t('camp.noSkills');
   }
 
   private weaponStatLine(w: WeaponDef) {
-    if (w.type === 'dual') return `連段 ${w.chargeMultipliers.map((m) => Math.round(w.baseDamage * m)).join(' / ')}`;
-    return `蓄力 ${w.chargeMultipliers.map((m) => Math.round(w.baseDamage * m)).join(' / ')}`;
+    if (w.type === 'dual') return t('w.combo', { v: w.chargeMultipliers.map((m) => Math.round(w.baseDamage * m)).join(' / ') });
+    return t('w.charge', { v: w.chargeMultipliers.map((m) => Math.round(w.baseDamage * m)).join(' / ') });
   }
 
   // ── 鍛造台 ──
@@ -238,7 +250,7 @@ export class Hud {
       const total = WEAPONS.filter((w) => w.type === t.type).length;
       const eq = getWeapon(save.equippedWeaponId).type === t.type ? ' ●' : '';
       return `<button data-tab="${t.type}" class="${this.forgeTab === t.type ? 'sel' : ''}">${t.name} ${owned}/${total}${eq}</button>`;
-    }).join('') + `<button data-tab="armor" class="${this.forgeTab === 'armor' ? 'sel' : ''}">防具 ${Object.keys(save.ownedArmor).length}/${ARMORS.length}</button>`;
+    }).join('') + `<button data-tab="armor" class="${this.forgeTab === 'armor' ? 'sel' : ''}">${t('tab.armor', { a: Object.keys(save.ownedArmor).length, b: ARMORS.length })}</button>`;
     const m = $('forge-msg');
     m.textContent = msg;
     m.style.color = msgColor;
@@ -256,26 +268,26 @@ export class Hud {
             const lack = have < n && st !== 'OWNED';
             return `<span class="${lack ? 'lack' : ''}">${matIcon(id, 2)}${have}/${n}</span>`;
           }).join('')
-        : '<span style="color:var(--muted)">初始裝備</span>';
+        : `<span style="color:var(--muted)">${t('forge.starter')}</span>`;
       let btn = '';
       let status = '';
       if (st === 'OWNED') {
-        btn = equipped ? '<button disabled>裝備中</button>' : `<button data-act="equip" data-id="${w.id}">裝備</button>`;
-        status = '已擁有';
+        btn = equipped ? `<button disabled>${t('btn.equipped')}</button>` : `<button data-act="equip" data-id="${w.id}">${t('btn.equip')}</button>`;
+        status = t('st.owned');
       } else if (st === 'CRAFTABLE') {
-        btn = `<button class="primary" data-act="craft" data-id="${w.id}">鍛造並裝備</button>`;
-        status = '素材足夠，可以鍛造！';
+        btn = `<button class="primary" data-act="craft" data-id="${w.id}">${t('btn.craftEquip')}</button>`;
+        status = t('st.canCraft');
       } else if (st === 'LOCKED_PREREQ') {
-        btn = '<button disabled>未解鎖</button>';
-        status = `需先擁有「${getWeapon(w.requires!).name}」`;
+        btn = `<button disabled>${t('btn.locked')}</button>`;
+        status = t('st.needOwn', { name: getWeapon(w.requires!).name });
       } else {
-        btn = '<button disabled>素材不足</button>';
-        status = '繼續討伐收集素材';
+        btn = `<button disabled>${t('btn.noMats')}</button>`;
+        status = t('st.keepHunting');
       }
       return `<div class="wcard inset ${equipped ? 'equipped' : ''}">
         <div class="icon">${weaponIcon(w.id, 2)}</div>
         <div class="top"><span class="wn">${w.name}</span><span class="tier">T${w.tier}</span></div>
-        <div class="dmg">攻擊 <b>${w.baseDamage}</b>　${this.weaponStatLine(w)}</div>
+        <div class="dmg">${t('forge.atk', { v: w.baseDamage })}　${this.weaponStatLine(w)}</div>
         <div class="cost">${costHtml}</div>
         <div class="status">${status}</div>
         ${btn}
@@ -291,8 +303,8 @@ export class Hud {
     }).join('');
     const set = ARMOR_SETS[this.armorSet];
     const skill = set.bonus2 || set.bonus3
-      ? `「${set.skillName}」 2件：${describeBonus(set.bonus2)}　3件：${describeBonus(set.bonus3)}`
-      : '初始防具，無套裝技能';
+      ? t('armor.skillLine', { name: set.skillName, b2: describeBonus(set.bonus2), b3: describeBonus(set.bonus3) })
+      : t('armor.starterNoSkill');
     const cards = ARMORS.filter((a) => a.setId === this.armorSet).map((a) => {
       const st = armorStatus(save, a);
       const lv = save.ownedArmor[a.id] ?? 0;
@@ -302,15 +314,15 @@ export class Hud {
         const up = lv < MAX_ARMOR_LEVEL;
         const cost = up ? upgradeCost(a, lv) : {};
         const can = up && hasMaterials(save, cost);
-        body = `<div class="dmg">防禦 <b>${armorDefense(a, lv)}</b>${up ? ` → ${armorDefense(a, lv + 1)}` : '（最高）'}</div>
+        body = `<div class="dmg">${t('armor.def', { v: armorDefense(a, lv) })}${up ? ` → ${armorDefense(a, lv + 1)}` : t('armor.max')}</div>
           <div class="cost">${up ? costSpans(save, cost) : ''}</div>
-          <div class="btns">${equipped ? '<button disabled>裝備中</button>' : `<button data-act="aequip" data-id="${a.id}">裝備</button>`}
-          <button class="${can ? 'gold' : ''}" data-act="aup" data-id="${a.id}" ${can ? '' : 'disabled'}>${up ? `強化 +${lv + 1}` : 'MAX'}</button></div>`;
+          <div class="btns">${equipped ? `<button disabled>${t('btn.equipped')}</button>` : `<button data-act="aequip" data-id="${a.id}">${t('btn.equip')}</button>`}
+          <button class="${can ? 'gold' : ''}" data-act="aup" data-id="${a.id}" ${can ? '' : 'disabled'}>${up ? t('btn.upgrade', { n: lv + 1 }) : 'MAX'}</button></div>`;
       } else {
         const can = st === 'CRAFTABLE';
-        body = `<div class="dmg">防禦 <b>${armorDefense(a, 0)}</b></div>
+        body = `<div class="dmg">${t('armor.def', { v: armorDefense(a, 0) })}</div>
           <div class="cost">${costSpans(save, a.cost)}</div>
-          <div class="btns"><button class="${can ? 'primary' : ''}" data-act="acraft" data-id="${a.id}" ${can ? '' : 'disabled'}>${can ? '鍛造並裝備' : '素材不足'}</button></div>`;
+          <div class="btns"><button class="${can ? 'primary' : ''}" data-act="acraft" data-id="${a.id}" ${can ? '' : 'disabled'}>${can ? t('btn.craftEquip') : t('btn.noMats')}</button></div>`;
       }
       return `<div class="acard inset ${equipped ? 'equipped' : ''}">
         <div class="top">${armorPic(a.id, 3)}<span class="wn">${a.name}${lv ? ` <span style="color:var(--gold)">+${lv}</span>` : ''}</span></div>
@@ -320,13 +332,13 @@ export class Hud {
     return `<div class="aset-row">${sets}</div>
       <div class="askill">${skill}</div>
       <div class="acards">${cards}</div>
-      <div class="asum">目前：防禦 <b>${lo.defense}</b>　體力 <b>${PLAYER_TUNING.maxHp + lo.maxHp}</b>　${lo.skills.length ? lo.skills.join('、') : '無套裝技能'}</div>`;
+      <div class="asum">${t('armor.summary', { def: lo.defense, hp: PLAYER_TUNING.maxHp + lo.maxHp, skills: lo.skills.length ? list(lo.skills) : t('armor.noSkill') })}</div>`;
   }
 
   // ── 狩獵 HUD ──
   setupHunt(target: HitTarget, rank: number | null, weapon: WeaponDef) {
     $('boss-name').textContent = target.name;
-    $('boss-rank').textContent = rank ? `Rank ${rank}` : '訓練';
+    $('boss-rank').textContent = rank ? `Rank ${rank}` : t('hud.training');
     $('weapon-name').textContent = weapon.name;
     $('weapon-icon').innerHTML = weaponIcon(weapon.id, 1);
     $('hint-attack').textContent = weaponTypeInfo(weapon.type).hint;
@@ -343,7 +355,7 @@ export class Hud {
     $('potion-count').textContent = String(player.potions);
     $('boss-fill').style.width = `${(target.hp / target.maxHp) * 100}%`;
     if (dummyInfo) {
-      $('dummy-stats').innerHTML = `上一擊 <span style="color:var(--gold)">${dummyInfo.last}</span><br>累計 ${dummyInfo.total}${dummyInfo.stun ? `<br>暈眩值 ${dummyInfo.stun}` : ''}<br><span style="color:var(--muted)">Esc／暫停 返回營地</span>`;
+      $('dummy-stats').innerHTML = `${t('dummy.last')} <span style="color:var(--gold)">${dummyInfo.last}</span><br>${t('dummy.total')} ${dummyInfo.total}${dummyInfo.stun ? `<br>${t('dummy.stun')} ${dummyInfo.stun}` : ''}<br><span style="color:var(--muted)">${t('dummy.back')}</span>`;
     }
   }
 
@@ -360,30 +372,42 @@ export class Hud {
   }
 
   // ── 結算 ──
-  renderResult(r: HuntResult, unlockedRank: number) {
-    const t = $('result-title');
-    t.textContent = r.victory ? '討伐成功' : '撤退';
-    t.className = `outline-text ${r.victory ? 'win' : 'lose'}`;
+  /**
+   * 結算畫面。ad：'offer' 顯示激勵廣告按鈕；'doubled' 已加倍；'failed' 播放失敗；'adblock' 偵測到攔截；'none' 不提供
+   */
+  renderResult(r: HuntResult, unlockedRank: number, ad: 'none' | 'offer' | 'doubled' | 'failed' | 'adblock' = 'none') {
+    const title = $('result-title');
+    title.textContent = r.victory ? t('res.win') : t('res.lose');
+    title.className = `outline-text ${r.victory ? 'win' : 'lose'}`;
     const mm = Math.floor(r.timeSec / 60);
     const ss = Math.floor(r.timeSec % 60).toString().padStart(2, '0');
     const mname = r.monsterId ? getMonster(r.monsterId).name : '';
     $('result-sub').textContent = r.victory
-      ? `${mname}・Rank ${r.rank}・討伐時間 ${mm}:${ss}`
-      : `${mname}・Rank ${r.rank}・素材一個都不會少，整備後再來！`;
+      ? t('res.winSub', { m: mname, r: r.rank, t: `${mm}:${ss}` })
+      : t('res.loseSub', { m: mname, r: r.rank });
     const ids = MATERIAL_ORDER.filter((id) => r.drops[id]);
+    const dbl = ad === 'doubled';
     $('result-drops').innerHTML = r.victory
       ? ids.length
-        ? ids.map((id, i) => matChip(id, `+${r.drops[id]}`, `style="animation-delay:${0.15 + i * 0.15}s"`)).join('')
-        : '<div class="sub">這次沒有掉落素材…</div>'
-      : '<div class="sub">本次無報酬（也無懲罰）</div>';
+        ? ids.map((id, i) => matChip(id, `+${r.drops[id] * (dbl ? 2 : 1)}`, dbl ? 'data-dbl="1"' : `style="animation-delay:${0.15 + i * 0.15}s"`)).join('')
+        : `<div class="sub">${t('res.noDrops')}</div>`
+      : `<div class="sub">${t('res.noReward')}</div>`;
     const u = $('result-unlock');
     u.classList.toggle('hidden', !r.newlyUnlockedRank);
     if (r.newlyUnlockedRank) {
       const newMon = MONSTER_ORDER.map((id) => MONSTERS[id]).find((m) => m.unlockRank === r.newlyUnlockedRank);
-      u.textContent = `★ 解鎖 Rank ${r.newlyUnlockedRank}！${newMon ? `新魔物「${newMon.name}」登場` : ''}`;
+      u.textContent = t('res.unlock', { n: r.newlyUnlockedRank }) + (newMon ? ` ${t('res.newMon', { name: newMon.name })}` : '');
     }
     const next = $('res-next') as HTMLButtonElement;
     next.disabled = r.rank + 1 > unlockedRank;
-    next.textContent = `挑戰 Rank ${r.rank + 1}`;
+    next.textContent = t('res.nextRank', { n: r.rank + 1 });
+    // 激勵廣告：只有 offer 時顯示按鈕（與其他按鈕同尺寸同樣式）；失敗 / 攔截只顯示小字說明
+    $('res-ad').classList.toggle('hidden', ad !== 'offer');
+    ($('res-ad') as HTMLButtonElement).disabled = false;
+    const note = $('result-adnote');
+    const noteText = ad === 'failed' ? t('ad.failed') : ad === 'adblock' ? t('ad.adblock') : '';
+    note.textContent = noteText;
+    note.classList.toggle('hidden', !noteText);
   }
+
 }

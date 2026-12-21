@@ -1,4 +1,5 @@
 // 資料驅動的魔物 AI 狀態機、5 種紅框預警、判定框、暈眩；以及訓練用木樁
+import { t } from '../i18n';
 import type { MonsterDef, MonsterState, Vec2, HitTarget, AttackDef } from '../types';
 import { Engine, ARENA, clampToArena, angleDiff } from './engine';
 import { getSprites } from '../art/sprites';
@@ -317,7 +318,7 @@ export class Monster implements HitTarget {
       if (!this.dodgeCounted) {
         this.dodgeCounted = true;
         player.stats.dodgedHits++;
-        engine.label(pp.x, pp.y - 36, '迴避！', '#9fd8ff');
+        engine.label(pp.x, pp.y - 36, t('fx.evade'), '#9fd8ff');
         sfx.evade();
       }
       return;
@@ -416,7 +417,7 @@ export class Monster implements HitTarget {
       pixelText(ctx, this.attack.name, x, y - 150, 24, '#ffb0a0');
     } else if (this.state === 'RECOVER') {
       const k = 1 - this.recoverProgress;
-      pixelText(ctx, this.stunned ? '暈眩！' : '破綻！', x, y - 120, 24, this.stunned ? '#ffe14a' : '#ffd23f');
+      pixelText(ctx, this.stunned ? t('fx.stun') : t('fx.opening'), x, y - 120, 24, this.stunned ? '#ffe14a' : '#ffd23f');
       ctx.fillStyle = '#1a1222';
       ctx.fillRect(Math.round(x - 34), Math.round(y - 100), 68, 10);
       ctx.fillStyle = '#ffd23f';
@@ -520,7 +521,7 @@ export class TrainingDummy implements HitTarget {
   radius = 28;
   hp = 999999;
   maxHp = 999999;
-  readonly name = '訓練木樁';
+  get name() { return t('dummy.name'); }
   private flash = 0;
   private wobble = 0;
   totalDamage = 0;

@@ -1,4 +1,5 @@
 // 素材扣除、裝備鍛造/切換邏輯
+import { t } from '../i18n';
 import type { SaveData, WeaponDef } from '../types';
 import { WEAPONS, getWeapon } from '../data/weapons';
 
@@ -17,11 +18,11 @@ export function hasMaterials(save: SaveData, cost: Record<string, number>) {
 /** 鍛造：成功時扣素材、加入擁有清單並自動裝備。回傳新存檔（不改動原物件） */
 export function craftWeapon(save: SaveData, weaponId: string): { ok: boolean; save: SaveData; reason?: string } {
   const w = WEAPONS.find((x) => x.id === weaponId);
-  if (!w) return { ok: false, save, reason: '武器不存在' };
+  if (!w) return { ok: false, save, reason: t('err.noItem') };
   const st = forgeStatus(save, w);
-  if (st === 'OWNED') return { ok: false, save, reason: '已擁有' };
-  if (st === 'LOCKED_PREREQ') return { ok: false, save, reason: `需先鍛造「${getWeapon(w.requires!).name}」` };
-  if (st === 'MISSING_MATERIALS') return { ok: false, save, reason: '素材不足' };
+  if (st === 'OWNED') return { ok: false, save, reason: t('err.owned') };
+  if (st === 'LOCKED_PREREQ') return { ok: false, save, reason: t('err.needPrereq', { name: getWeapon(w.requires!).name }) };
+  if (st === 'MISSING_MATERIALS') return { ok: false, save, reason: t('err.noMats') };
   const inventory = { ...save.inventory };
   for (const [id, n] of Object.entries(w.cost)) inventory[id] = (inventory[id] ?? 0) - n;
   return {

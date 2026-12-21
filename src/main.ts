@@ -18,7 +18,13 @@ import { craftWeapon, equipWeapon, addMaterials } from './systems/crafting';
 import { craftArmor, upgradeArmor, equipArmor, computeLoadout } from './systems/armor';
 import { getArmor } from './data/armor';
 import { getWeapon } from './data/weapons';
-import { MONSTERS, getMonster, rollDrops } from './data/monsters';
+import { MONSTERS, MONSTER_ORDER, getMonster, rollDrops } from './data/monsters';
+import { platform, wantsPlatform } from './platform/crazy';
+import { initLang, applyStaticText, t } from './i18n';
+import { localizeData } from './i18n/data-en';
+
+/** 激勵廣告最短提供間隔 */
+const REWARDED_INTERVAL_MS = 5 * 60 * 1000;
 
 const STEP = 1 / 120;
 const MAX_FRAME_DT = 0.1;
@@ -91,9 +97,12 @@ class Game {
       },
       resume: () => this.setPaused(false),
       quit: () => this.quitHunt(),
+      watchAdDouble: () => this.watchAdDouble(),
+      relocalize: () => this.relocalize(),
     });
     window.addEventListener('keydown', (e) => {
-      if (e.code === 'Escape' && this.phase === 'HUNT' && this.hunt && !this.hunt.ending) this.setPaused(!this.paused);
+      // 全螢幕時 Esc 會被瀏覽器拿去退出全螢幕，所以另外提供 P
+      if ((e.code === 'Escape' || e.code === 'KeyP') && this.phase === 'HUNT' && this.hunt && !this.hunt.ending) this.setPaused(!this.paused);
     });
     window.addEventListener('blur', () => {
       if (this.phase === 'HUNT' && this.hunt && !this.hunt.ending) this.setPaused(true);
@@ -102,7 +111,8 @@ class Game {
     window.addEventListener('orientationchange', () => setTimeout(() => { this.fit(); this.checkOrientation(); }, 150));
     // 全螢幕（支援的瀏覽器會同時鎖定橫向）
     const fsBtn = document.getElementById('btn-fullscreen')!;
-    if (document.fullscreenEnabled) fsBtn.classList.remove('hidden');
+    // CrazyGames 規定不得有自製全螢幕按鈕（平台提供）
+    if (document.fullscreenEnabled && !platform.active) fsBtn.classList.remove('hidden');
     fsBtn.addEventListener('click', async () => {
       try {
         if (document.fullscreenElement) await document.exitFullscreen();
@@ -114,12 +124,17 @@ class Game {
       } catch { /* 不支援就略過 */ }
     });
     document.addEventListener('fullscreenchange', () => {
-      fsBtn.textContent = document.fullscreenElement ? '離開全螢幕' : '全螢幕';
+      this.updateFsLabel();
       setTimeout(() => this.fit(), 100);
     });
+    this.updateFsLabel();
+    // 平台：靜音設定、手機判斷（依 SDK 裝置類型，不用觸控偵測）
+    audio.setPlatformMute(platform.forcedMute);
+    platform.onMuteChange = (m) => { audio.setPlatformMute(m); this.hud.renderSettings(); };
+    if (platform.active && platform.deviceType) this.touch.setEnabled(platform.deviceType === 'mobile' || platform.deviceType === 'tablet');
     this.fit();
     this.toCamp();
-    requestAnimationFrame((t) => this.frame(t));
+    requestAnimationFrame((now) => this.frame(now));
   }
 
   /** 觸控裝置直拿時改為強制橫向顯示（重新排版） */
@@ -133,7 +148,8 @@ class Game {
   private fit() {
     const iw = window.innerWidth, ih = window.innerHeight;
     // 手機直拿：不依賴手機自動旋轉，直接把遊戲轉成橫向顯示，玩家把手機橫拿即可
-    this.rotated = !!this.touch?.enabled && ih > iw;
+    // 平台上架時已設定橫向、由平台提示旋轉，不自己轉
+    this.rotated = !!this.touch?.enabled && ih > iw && !platform.active;
     const W = this.rotated ? ih : iw;
     const H = this.rotated ? iw : ih;
     const app = document.getElementById('app')!;
@@ -163,6 +179,7 @@ class Game {
   }
 
   toCamp() {
+    platform.gameplayStop();
     this.silenceHunt();
     audio.setDuck(1);
     music.play('camp');
@@ -195,6 +212,7 @@ class Game {
   }
 
   openForge(msg = '', color?: string) {
+    platform.gameplayStop();
     this.silenceHunt();
     audio.setDuck(1);
     music.play('camp');
@@ -213,17 +231,17 @@ class Game {
     if (r.ok) {
       this.save = r.save;
       this.persist();
-      this.hud.renderForge(this.save, `鍛造完成：${getWeapon(id).name}（已自動裝備）`);
+      this.hud.renderForge(this.save, t('msg.crafted', { name: getWeapon(id).name }));
       sfx.forge();
     } else {
-      this.hud.renderForge(this.save, r.reason ?? '無法鍛造', '#ff8080');
+      this.hud.renderForge(this.save, r.reason ?? t('msg.cantCraft'), '#ff8080');
     }
   }
 
   equip(id: string) {
     this.save = equipWeapon(this.save, id);
     this.persist();
-    this.hud.renderForge(this.save, `已裝備：${getWeapon(id).name}`);
+    this.hud.renderForge(this.save, t('msg.equipped', { name: getWeapon(id).name }));
   }
 
   armorAction(kind: 'craft' | 'upgrade' | 'equip', id: string) {
@@ -231,7 +249,7 @@ class Game {
     if (kind === 'equip') {
       this.save = equipArmor(this.save, id);
       this.persist();
-      this.hud.renderForge(this.save, `已裝備：${a.name}`);
+      this.hud.renderForge(this.save, t('msg.equipped', { name: a.name }));
       return;
     }
     const r = kind === 'craft' ? craftArmor(this.save, id) : upgradeArmor(this.save, id);
@@ -239,10 +257,10 @@ class Game {
       this.save = r.save;
       this.persist();
       const lv = this.save.ownedArmor[id];
-      this.hud.renderForge(this.save, kind === 'craft' ? `鍛造完成：${a.name}（已自動裝備）` : `強化完成：${a.name} +${lv}`);
+      this.hud.renderForge(this.save, kind === 'craft' ? t('msg.crafted', { name: a.name }) : t('msg.upgraded', { name: a.name, lv }));
       sfx.forge();
     } else {
-      this.hud.renderForge(this.save, r.reason ?? '無法完成', '#ff8080');
+      this.hud.renderForge(this.save, r.reason ?? t('msg.cantDo'), '#ff8080');
     }
   }
 
@@ -259,6 +277,7 @@ class Game {
     this.checkOrientation();
     this.hud.setupHunt(target, rank, getWeapon(this.save.equippedWeaponId));
     this.canvas.focus();
+    platform.gameplayStart();
   }
 
   /** 戰鬥音樂：140 BPM，每升 1 Rank +3，上限 180 */
@@ -285,7 +304,7 @@ class Game {
     const dummy = new TrainingDummy();
     this.hunt = { player, monster: null, dummy, rank: 0, training: true, time: 0, ending: null, result: null };
     this.beginHuntCommon(dummy, null);
-    this.hud.flashBanner('木樁訓練場', '#e7ebf1', 1100);
+    this.hud.flashBanner(t('banner.training'), '#e7ebf1', 1100);
     music.play('battle', 120);
   }
 
@@ -296,9 +315,10 @@ class Game {
     audio.setDuck(p ? 0.3 : 1);
     if (p) { sfx.humStop(); }
     this.hud.show('pause', p);
-    const quit = document.getElementById('pause-quit')!;
-    quit.textContent = this.hunt?.training ? '返回營地' : '撤退回營地';
+    this.updatePauseLabel();
+    if (p) platform.gameplayStop();
     if (!p) {
+      platform.gameplayStart();
       this.input.clearAll();
       this.last = performance.now();
     }
@@ -313,7 +333,7 @@ class Game {
     this.paused = false;
     this.hud.show('pause', false);
     this.finishHunt(false);
-    this.showResult();
+    this.showResult(true);
   }
 
   /** 勝負確定當下就存檔（避免慢動作期間重新整理遺失） */
@@ -333,20 +353,116 @@ class Game {
     h.result = { victory, rank: h.rank, monsterId: h.monster?.def.id ?? '', training: false, drops, newlyUnlockedRank: newly, timeSec: h.time };
   }
 
-  private showResult() {
+  private updatePauseLabel() {
+    const quit = document.getElementById('pause-quit')!;
+    quit.textContent = this.hunt?.training ? t('pause.quitTraining') : t('pause.quit');
+  }
+  private updateFsLabel() {
+    document.getElementById('btn-fullscreen')!.textContent = document.fullscreenElement ? t('btn.exitFullscreen') : t('btn.fullscreen');
+  }
+
+  /** 上次「提供」激勵廣告的時間（不是看完的時間） */
+  private lastRewardedOffer = -Infinity;
+  /** 結算畫面目前的廣告狀態 */
+  private resultAd: 'none' | 'offer' | 'doubled' | 'failed' | 'adblock' = 'none';
+  private adBusy = false;
+
+  /** 擋住畫面直到廣告結束 */
+  private blockUi(on: boolean) {
+    let el = document.getElementById('ad-block');
+    if (on && !el) {
+      el = document.createElement('div');
+      el.id = 'ad-block';
+      document.getElementById('wrap')!.appendChild(el);
+    } else if (!on && el) el.remove();
+  }
+
+  /** 請求廣告：真正開始播放才靜音，結束 / 錯誤時恢復 */
+  private async playAd(type: 'midgame' | 'rewarded') {
+    this.adBusy = true;
+    this.blockUi(true);
+    const r = await platform.requestAd(type, () => audio.setAdMute(true));
+    audio.setAdMute(false);
+    this.blockUi(false);
+    this.adBusy = false;
+    return r;
+  }
+
+  /** 討伐結束 → （可能的插頁廣告）→ 結算畫面 */
+  /** manualRetreat：從暫停選單撤退（屬於導航操作，不插播廣告） */
+  private showResult(manualRetreat = false) {
     const h = this.hunt!;
+    if (this.phase === 'RESULT') return;
     this.phase = 'RESULT';
+    platform.gameplayStop();
     this.touch.show(false);
     this.input.enabled = false;
     this.hud.hideBanner();
-    this.hud.renderResult(h.result!, this.save.unlockedRank);
     this.silenceHunt();
-    audio.setDuck(1);
+    const res = h.result!;
+    // 兩關之間：激勵廣告與插頁廣告二選一
+    const now = performance.now();
+    let ad: typeof this.resultAd = 'none';
+    if (res.victory && platform.active) {
+      if (platform.adblock) ad = 'adblock';
+      else if (platform.rewardedAvailable && now - this.lastRewardedOffer >= REWARDED_INTERVAL_MS && Object.keys(res.drops).length) {
+        ad = 'offer';
+        this.lastRewardedOffer = now;
+      }
+    }
+    this.resultAd = ad;
+    if (res.newlyUnlockedRank && MONSTER_ORDER.some((id) => MONSTERS[id].unlockRank === res.newlyUnlockedRank)) platform.happytime();
+    const reveal = () => {
+      if (this.phase !== 'RESULT' || this.hunt !== h) return;
+      this.hud.renderResult(res, this.save.unlockedRank, this.resultAd);
+      audio.setDuck(1);
+      music.stop();
+      if (res.victory) sfx.victory(); else sfx.retreat();
+      if (res.newlyUnlockedRank) sfx.unlock();
+      setTimeout(() => { if (this.phase === 'RESULT') music.play('camp'); }, 2200);
+      this.hud.show('result', true);
+    };
+    if (ad !== 'offer' && platform.active && !platform.adsDisabled && !manualRetreat) {
+      music.stop();
+      void this.playAd('midgame').then(reveal);
+    } else reveal();
+  }
+
+  /** 結算畫面：看激勵廣告把本場掉落再發一次 */
+  async watchAdDouble() {
+    const h = this.hunt;
+    if (!h?.result || this.phase !== 'RESULT' || this.resultAd !== 'offer' || this.adBusy) return;
+    (document.getElementById('res-ad') as HTMLButtonElement).disabled = true;
     music.stop();
-    if (h.result!.victory) sfx.victory(); else sfx.retreat();
-    if (h.result!.newlyUnlockedRank) sfx.unlock();
-    setTimeout(() => { if (this.phase === 'RESULT') music.play('camp'); }, 2200);
-    this.hud.show('result', true);
+    const r = await this.playAd('rewarded');
+    if (this.phase !== 'RESULT' || this.hunt !== h) return;
+    if (r === 'finished') {
+      this.save = addMaterials(this.save, h.result.drops);
+      this.persist();
+      this.resultAd = 'doubled';
+      this.hud.renderResult(h.result, this.save.unlockedRank, 'doubled');
+      this.hud.flashBanner(t('ad.doubled'), '#ffd23f', 1600);
+      sfx.unlock();
+    } else {
+      this.resultAd = r === 'adblock' ? 'adblock' : platform.adsDisabled ? 'none' : 'failed';
+      this.hud.renderResult(h.result, this.save.unlockedRank, this.resultAd);
+    }
+    music.play('camp');
+  }
+
+  /** 切換語言：重畫目前畫面 */
+  relocalize() {
+    this.updateFsLabel();
+    this.updatePauseLabel();
+    if (this.phase === 'CAMP') {
+      if (!document.getElementById('forge')!.classList.contains('hidden')) this.hud.renderForge(this.save);
+      else this.hud.renderCamp(this.save);
+    } else if (this.phase === 'RESULT' && this.hunt?.result) {
+      this.hud.renderResult(this.hunt.result, this.save.unlockedRank, this.resultAd);
+    } else if (this.phase === 'HUNT' && this.hunt) {
+      const target = this.hunt.monster ?? this.hunt.dummy!;
+      this.hud.setupHunt(target, this.hunt.training ? null : this.hunt.rank, getWeapon(this.save.equippedWeaponId));
+    }
   }
 
   // ── 模擬 ──
@@ -387,12 +503,12 @@ class Game {
         this.engine.shake(16, 0.5);
         this.engine.sparks(monster.pos.x, monster.pos.y, 0, 30);
         this.engine.sparks(monster.pos.x, monster.pos.y, Math.PI, 30);
-        this.hud.flashBanner('討伐成功！', '#ffd23f', 1700);
+        this.hud.flashBanner(t('banner.win'), '#ffd23f', 1700);
       } else if (player.dead) {
         h.ending = { victory: false, timer: 1.8 };
         this.finishHunt(false);
         this.silenceHunt();
-        this.hud.flashBanner('力盡…撤退', '#c9d1dc', 1700);
+        this.hud.flashBanner(t('banner.lose'), '#c9d1dc', 1700);
       }
     }
     if (h.ending) {
@@ -471,8 +587,27 @@ class Game {
   }
 }
 
-const canvas = document.getElementById('game') as HTMLCanvasElement;
-canvas.tabIndex = 0;
-const game = new Game(canvas);
-// 供除錯 / 自動化驗收使用
-(window as unknown as { __mh: Game }).__mh = game;
+async function boot() {
+  localizeData();
+  // CrazyGames：先初始化 SDK（其他網域直接略過），再決定語言、讀存檔
+  let loading: HTMLDivElement | null = null;
+  if (wantsPlatform()) {
+    loading = document.createElement('div');
+    loading.id = 'boot';
+    loading.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#140c0a;color:#c9d1dc;font:20px "Fusion Pixel 12px Proportional TC",monospace;z-index:99';
+    loading.textContent = 'Loading…';
+    document.body.appendChild(loading);
+  }
+  await platform.init();
+  platform.loadingStart();
+  initLang(platform.locale);
+  applyStaticText();
+  const canvas = document.getElementById('game') as HTMLCanvasElement;
+  canvas.tabIndex = 0;
+  const game = new Game(canvas);
+  // 供除錯 / 自動化驗收使用
+  (window as unknown as { __mh: Game }).__mh = game;
+  loading?.remove();
+  platform.loadingStop();
+}
+void boot();

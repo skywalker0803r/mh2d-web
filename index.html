@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#0c080f" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Ccircle cx=%2216%22 cy=%2216%22 r=%2214%22 fill=%22%23c8571f%22/%3E%3C/svg%3E" />
-  <title>MH2D — 鬥技場無限刷寶</title>
+  <title>Arena Hunt 鬥技場獵人</title>
   <style>
     :root {
       --ink: #1a1222; --stone0: #17111b; --stone1: #231b27; --stone2: #2f2537; --stone3: #4c3f52; --stone4: #7a6c80;
@@ -105,7 +105,7 @@
     .actions .primary { font-size: calc(36 * var(--p)); padding: calc(10 * var(--p)); }
     .actions .row { display: flex; gap: calc(10 * var(--p)); }
     .actions .row button { flex: 1; }
-    .danger-link { background: none !important; border: none; box-shadow: none !important; color: #c9625a; padding: 0; align-self: flex-end; text-shadow: none; }
+    .danger-link { background: none !important; border: none; box-shadow: none !important; color: #c9625a; padding: 0; align-self: flex-end; text-shadow: none; white-space: nowrap; }
     .danger-link:hover:not(:disabled) { text-decoration: underline; }
 
     .mini { display: flex; align-items: center; gap: calc(6 * var(--p)); padding: calc(2 * var(--p)) calc(10 * var(--p)) calc(2 * var(--p)) calc(6 * var(--p)); }
@@ -114,6 +114,9 @@
     .mon-list { display: flex; gap: calc(6 * var(--p)); margin-bottom: calc(8 * var(--p)); }
     .mon-btn { flex: 1; display: flex; flex-direction: column; align-items: center; gap: calc(2 * var(--p)); padding: calc(4 * var(--p)) calc(4 * var(--p)) calc(6 * var(--p)); }
     .mon-btn img { height: calc(52 * var(--p)); width: auto; }
+    .mon-name { white-space: nowrap; }
+    html[lang="en"] .mon-name { font-size: calc(18 * var(--p)); }
+    #camp .panel { padding-top: calc(16 * var(--p)); padding-bottom: calc(14 * var(--p)); }
     .mon-btn.sel { background: #c2410c; box-shadow: inset -4px -4px 0 #7a1e10, inset calc(4 * var(--p)) calc(4 * var(--p)) 0 var(--lava2); }
     .mon-btn:disabled img { opacity: .5; }
     .drop-row { display: flex; align-items: center; gap: calc(4 * var(--p)); flex-wrap: wrap; }
@@ -219,6 +222,13 @@
     #settings { z-index: 6; }
     #settings .panel { width: calc(560 * var(--p)); }
     .vol-row { display: grid; grid-template-columns: calc(110 * var(--p)) 1fr calc(70 * var(--p)); align-items: center; gap: calc(12 * var(--p)); margin: calc(10 * var(--p)) 0; }
+    .lang-btns { display: flex; gap: calc(8 * var(--p)); }
+    .lang-btns button { flex: 1; }
+    .ad-btn { white-space: nowrap; }
+    #ad-block { position: absolute; inset: 0; z-index: 20; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: calc(20 * var(--p)); }
+    .ad-note { margin-top: calc(8 * var(--p)); color: var(--muted); font-size: calc(14 * var(--p)); }
+    .drops .mat[data-dbl] { animation: dbl 0.6s ease-out; box-shadow: 0 0 0 2px var(--gold) inset; }
+    @keyframes dbl { 0% { transform: scale(1.25); } 100% { transform: scale(1); } }
     .vol-row b { font-weight: normal; text-align: right; color: var(--gold); }
     .vol-row input { width: 100%; height: max(calc(28 * var(--p)), 28px); accent-color: var(--lava); touch-action: none; }
   </style>
@@ -235,17 +245,17 @@
         <div class="bars">
           <div class="bar hp"><i class="lag" id="hp-lag"></i><i class="fill" id="hp-fill"></i><div class="ticks"></div><span id="hp-text"></span></div>
           <div class="bar sta"><i id="sta-fill"></i></div>
-          <div class="potions" id="potion-row"><span id="potion-icon"></span>回復藥 <b id="potion-count">5</b>/5 <span class="kbd-only" style="color:var(--muted)">[Q]</span></div>
+          <div class="potions" id="potion-row"><span id="potion-icon"></span><span data-i18n="hud.potion">回復藥</span> <b id="potion-count">5</b>/5 <span class="kbd-only" style="color:var(--muted)">[Q]</span></div>
         </div>
       </div>
       <div class="boss frame" id="boss">
         <div class="name outline-sm"><span id="boss-name"></span><em id="boss-rank"></em></div>
         <div class="bar"><i class="fill" id="boss-fill"></i><div class="ticks"></div></div>
       </div>
-      <div class="weapon-tag frame"><span id="weapon-icon"></span><div><small>裝備</small><span id="weapon-name"></span></div></div>
+      <div class="weapon-tag frame"><span id="weapon-icon"></span><div><small data-i18n="hud.weapon">裝備</small><span id="weapon-name"></span></div></div>
       <div id="dummy-stats" class="frame hidden"></div>
       <div class="hint frame">
-        <b>WASD</b> 移動　<b id="hint-attack">左鍵/J 蓄力斬</b>　<b>Space</b> 翻滾　<b>Q</b> 藥水　<b>Esc</b> 暫停
+        <b>WASD</b> <span data-i18n="hint.move">移動</span>　<b id="hint-attack">左鍵/J 蓄力斬</b>　<b>Space</b> <span data-i18n="hint.dodge">翻滾</span>　<b>Q</b> <span data-i18n="hint.potion">藥水</span>　<b>Esc/P</b> <span data-i18n="hint.pause">暫停</span>
       </div>
     </div>
     <div id="banner" class="outline-text"></div>
@@ -253,15 +263,15 @@
     <div id="camp" class="screen hidden">
       <div class="panel frame">
         <div>
-          <h1 class="outline-text">營地</h1>
-          <p class="sub">討伐 → 素材 → 鍛造 → 更高 Rank。撤退不失素材。</p>
+          <h1 class="outline-text" data-i18n="camp.title">營地</h1>
+          <p class="sub" data-i18n="camp.sub">討伐 → 素材 → 鍛造 → 更高 Rank。撤退不失素材。</p>
           <div class="card inset">
-            <h3>挑戰階級</h3>
+            <h3 data-i18n="camp.rank">挑戰階級</h3>
             <div class="rank-row">
-              <button id="rank-dec" aria-label="降低階級">－</button>
+              <button id="rank-dec" aria-label="降低階級" data-i18n-aria="aria.rankDec">－</button>
               <div class="rank outline-sm" id="rank-label">Rank 1</div>
-              <button id="rank-inc" aria-label="提高階級">＋</button>
-              <div style="color:var(--muted)">已解鎖 <span id="unlocked-label" style="color:var(--text)">1</span></div>
+              <button id="rank-inc" aria-label="提高階級" data-i18n-aria="aria.rankInc">＋</button>
+              <div style="color:var(--muted)"><span data-i18n="camp.unlocked">已解鎖</span> <span id="unlocked-label" style="color:var(--text)">1</span></div>
             </div>
             <div class="rank-list" id="rank-list"></div>
           </div>
@@ -273,25 +283,25 @@
         </div>
         <div>
           <div class="card inset">
-            <h3>目前裝備</h3>
+            <h3 data-i18n="camp.gear">目前裝備</h3>
             <div class="equip"><span id="camp-weapon-icon"></span><div><div class="nm" id="camp-weapon"></div><div class="dmg" id="camp-weapon-dmg"></div></div></div>
             <div class="armor-row" id="camp-armor"></div>
             <div class="skills" id="camp-skills"></div>
           </div>
           <div class="card inset c-mats">
-            <h3>素材箱</h3>
+            <h3 data-i18n="camp.box">素材箱</h3>
             <div class="inv grid" id="camp-inv"></div>
           </div>
           <div class="actions">
-            <button class="primary" id="btn-hunt">出發討伐</button>
+            <button class="primary" id="btn-hunt" data-i18n="btn.hunt">出發討伐</button>
             <div class="row">
-              <button id="btn-forge">鍛造台</button>
-              <button id="btn-training">木樁訓練場</button>
+              <button id="btn-forge" data-i18n="btn.forge">鍛造台</button>
+              <button id="btn-training" data-i18n="btn.training">木樁訓練場</button>
             </div>
             <div class="row" style="justify-content:space-between;align-items:center">
-              <button id="btn-audio">音量</button>
+              <button id="btn-audio" data-i18n="btn.settings">設定</button>
               <button class="fs-btn hidden" id="btn-fullscreen">全螢幕</button>
-              <button class="danger-link" id="btn-reset">重置存檔</button>
+              <button class="danger-link" id="btn-reset" data-i18n="btn.reset">重置存檔</button>
             </div>
           </div>
         </div>
@@ -301,14 +311,14 @@
     <div id="forge" class="screen hidden">
       <div class="panel frame">
         <div class="forge-head">
-          <h2 class="outline-text" style="margin:0">鍛造台</h2>
+          <h2 class="outline-text" style="margin:0" data-i18n="forge.title">鍛造台</h2>
           <div class="inv" id="forge-inv"></div>
         </div>
         <div class="tabs" id="forge-tabs"></div>
         <div class="weapons" id="forge-list"></div>
         <div class="forge-foot">
           <div id="forge-msg"></div>
-          <button id="forge-close">返回營地</button>
+          <button id="forge-close" data-i18n="btn.backCamp">返回營地</button>
         </div>
       </div>
     </div>
@@ -319,9 +329,11 @@
         <div class="sub" id="result-sub"></div>
         <div class="drops" id="result-drops"></div>
         <div class="unlock outline-sm hidden" id="result-unlock"></div>
+        <div class="ad-note hidden" id="result-adnote"></div>
         <div class="result-actions">
-          <button id="res-forge">返回鍛造台</button>
-          <button id="res-retry">再戰本階</button>
+          <button id="res-ad" class="ad-btn hidden" data-i18n="ad.double">▶ 看廣告：素材 ×2</button>
+          <button id="res-forge" data-i18n="res.forge">返回鍛造台</button>
+          <button id="res-retry" data-i18n="res.retry">再戰本階</button>
           <button class="primary" id="res-next">挑戰下一階</button>
         </div>
       </div>
@@ -329,10 +341,10 @@
 
     <div id="pause" class="screen hidden">
       <div class="panel frame">
-        <h2 class="outline-text">暫停</h2>
+        <h2 class="outline-text" data-i18n="pause.title">暫停</h2>
         <div class="actions">
-          <button class="primary" id="pause-resume">繼續</button>
-          <button id="pause-audio">音量設定</button>
+          <button class="primary" id="pause-resume" data-i18n="pause.resume">繼續</button>
+          <button id="pause-audio" data-i18n="pause.settings">設定</button>
           <button id="pause-quit">撤退回營地</button>
         </div>
       </div>
@@ -340,23 +352,24 @@
 
     <div id="settings" class="screen hidden">
       <div class="panel frame">
-        <h2 class="outline-text">音量</h2>
-        <div class="vol-row"><span>主音量</span><input type="range" min="0" max="100" id="vol-master"><b id="vol-master-v"></b></div>
-        <div class="vol-row"><span>音效</span><input type="range" min="0" max="100" id="vol-sfx"><b id="vol-sfx-v"></b></div>
-        <div class="vol-row"><span>音樂</span><input type="range" min="0" max="100" id="vol-music"><b id="vol-music-v"></b></div>
+        <h2 class="outline-text" data-i18n="set.title">設定</h2>
+        <div class="vol-row"><span data-i18n="set.master">主音量</span><input type="range" min="0" max="100" id="vol-master"><b id="vol-master-v"></b></div>
+        <div class="vol-row"><span data-i18n="set.sfx">音效</span><input type="range" min="0" max="100" id="vol-sfx"><b id="vol-sfx-v"></b></div>
+        <div class="vol-row"><span data-i18n="set.music">音樂</span><input type="range" min="0" max="100" id="vol-music"><b id="vol-music-v"></b></div>
+        <div class="vol-row"><span data-i18n="set.lang">語言</span><div class="lang-btns"><button id="lang-zh">中文</button><button id="lang-en">English</button></div><b></b></div>
         <div class="actions" style="margin-top:calc(12 * var(--p))">
           <button id="vol-mute">靜音：關</button>
-          <button class="primary" id="vol-close">完成</button>
+          <button class="primary" id="vol-close" data-i18n="set.done">完成</button>
         </div>
-        <div class="sub" id="vol-hint" style="margin:calc(8 * var(--p)) 0 0">第一次點擊畫面後才會出聲（瀏覽器規定）</div>
+        <div class="sub" id="vol-hint" style="margin:calc(8 * var(--p)) 0 0" data-i18n="set.hint">第一次點擊畫面後才會出聲（瀏覽器規定）</div>
       </div>
     </div>
 
     <div id="touch" class="hidden">
       <div id="stick-zone"><div class="stick-base hidden" id="stick-base"></div><div class="stick-knob hidden" id="stick-knob"></div></div>
-      <button class="tbtn" id="t-attack">攻擊</button>
-      <button class="tbtn" id="t-dodge">翻滾</button>
-      <button class="tbtn" id="t-potion">藥水<small id="t-potion-n">5</small></button>
+      <button class="tbtn" id="t-attack"><span data-i18n="touch.attack">攻擊</span></button>
+      <button class="tbtn" id="t-dodge"><span data-i18n="touch.dodge">翻滾</span></button>
+      <button class="tbtn" id="t-potion"><span data-i18n="touch.potion">藥水</span><small id="t-potion-n">5</small></button>
       <button class="tbtn" id="t-pause">II</button>
     </div>
   </div>

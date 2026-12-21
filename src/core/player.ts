@@ -1,4 +1,5 @@
 // 玩家狀態機、移動、蓄力大劍、翻滾無敵幀
+import { t as tr } from '../i18n';
 import type { PlayerState, Vec2, WeaponDef, HitTarget, Loadout } from '../types';
 import { Engine, ARENA, clampToArena, angleDiff, len, hexA } from './engine';
 import { getSprites, getHunterSet, type Dir } from '../art/sprites';
@@ -167,7 +168,7 @@ export class Player {
         this.setState('HEAL');
         sfx.potion();
       } else if (this.potions <= 0) {
-        engine.label(this.pos.x, this.pos.y - 34, '沒有藥水了', '#aab');
+        engine.label(this.pos.x, this.pos.y - 34, tr('fx.noPotion'), '#aab');
         sfx.denied();
       }
     }
@@ -388,11 +389,11 @@ export class Player {
       const hx = t.pos.x - Math.cos(a) * t.radius * 0.6;
       const hy = t.pos.y - Math.sin(a) * t.radius * 0.6;
       engine.damageText(hx, hy - t.radius * 0.5, dmg, exposed || heavy);
-      if (exposed) engine.label(hx, hy - t.radius * 0.5 - 52, '弱點！', '#ffd23f');
+      if (exposed) engine.label(hx, hy - t.radius * 0.5 - 52, tr('fx.weak'), '#ffd23f');
       engine.sparks(hx, hy, a, 8 + Math.floor(Math.random() * 7));
       if (stun && t.addStun?.(stun)) {
         sfx.stun();
-        engine.label(t.pos.x, Math.max(t.pos.y - t.radius - 80, 150), '暈眩！', '#ffe14a', true);
+        engine.label(t.pos.x, Math.max(t.pos.y - t.radius - 80, 150), tr('fx.stun'), '#ffe14a', true);
         engine.ring(t.pos.x, t.pos.y, 10, 90, '#ffe14a', 0.4);
       }
     }
